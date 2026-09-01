@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>West Side — Turnout &amp; GOTV Map</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+
+<style>
+  :root {
+    --plane:#f7f8f6; --surface:#ffffff; --surface-2:#f1f3ef; --ink:#10120f; --ink-2:#53564f;
+    --muted:#8a8d84; --hair:#e3e5dd; --accent:#1f6f4f; --accent-soft:#e2efe8;
+    --never:#d03b3b; --lapsed:#e08a12; --recent:#2f9e46; --flip:#7b5cf0;
+    --pc-5a:#2a78d6; --pc-6b:#1a9e86; --pc-7a:#6b52c9; --pc-7b:#d6602a; --pc-13a:#b8368a;
+    --pc-13b:#5f8f1f; --pc-14b:#8a6d2f; --pc-19a:#d43d51; --pc-19b:#3aa5c9; --pc-19c:#7a7a2f;
+    --h0:#eef4fb; --h1:#cde2fb; --h2:#9ec5f4; --h3:#5598e7; --h4:#2a78d6; --h5:#184f95;
+    --shadow:0 1px 2px rgba(16,18,15,.05), 0 8px 24px rgba(16,18,15,.07);
+    --sidebar-w:340px;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; }
+  body {
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--plane);
+    display:flex; height:100vh; overflow:hidden; -webkit-font-smoothing:antialiased;
+  }
+  .mono { font-family:ui-monospace,"SF Mono",Menlo,monospace; }
+
+  /* ---- sidebar ---- */
+  #sidebar {
+    width:var(--sidebar-w); flex:none; background:var(--surface); border-right:1px solid var(--hair);
+    display:flex; flex-direction:column; overflow-y:auto; z-index:1200;
+  }
+  .sb-head { padding:18px 20px 14px; border-bottom:1px solid var(--hair); }
+  .eyebrow { font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); font-weight:700; margin:0 0 5px; }
+  .sb-head h1 { font-size:19px; line-height:1.2; margin:0; letter-spacing:-.01em; font-weight:720; }
+  .sb-head p { font-size:12.5px; color:var(--ink-2); margin:7px 0 0; }
+
+  .orient { padding:13px 20px; background:var(--accent-soft); border-bottom:1px solid var(--hair); font-size:12.5px; line-height:1.55; color:var(--ink-2); }
+  .orient b { color:var(--ink); }
+  .orient .k { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; font-weight:600; color:var(--ink); }
+  .orient .k .sw { display:inline-block; width:9px; height:9px; border-radius:50%; }
+  .sb-section { padding:15px 20px; border-bottom:1px solid var(--hair); }
+  .sb-section > .glabel { font-size:10.5px; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); font-weight:700; display:block; margin-bottom:10px; }
+
+  .segmented { display:flex; flex-direction:column; gap:4px; }
+  .segmented button {
+    font:inherit; font-size:13px; text-align:left; border:1px solid var(--hair); background:var(--surface);
+    color:var(--ink-2); padding:9px 12px; border-radius:9px; cursor:pointer; display:flex; align-items:center; gap:9px;
+    transition:background .12s,border-color .12s,color .12s;
+  }
+  .segmented button:hover { background:var(--surface-2); color:var(--ink); }
+  .segmented button[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-soft); color:var(--ink); font-weight:650; }
+  .segmented .m-ico { width:22px; height:22px; border-radius:6px; flex:none; display:grid; place-items:center; font-size:12px; }
+  .segmented small { display:block; font-size:11px; color:var(--muted); font-weight:400; margin-top:1px; }
+
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chips button {
+    font:inherit; font-size:12.5px; border:1px solid var(--hair); border-radius:999px; background:var(--surface);
+    color:var(--ink-2); padding:6px 12px; cursor:pointer; display:inline-flex; align-items:center; gap:6px;
+  }
+  .chips button[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-soft); color:var(--ink); font-weight:650; }
+  .cdot { width:8px; height:8px; border-radius:50%; }
+
+  .tier-toggles { display:flex; flex-direction:column; gap:7px; }
+  .tier-toggles label { display:flex; align-items:center; gap:9px; font-size:13px; cursor:pointer; }
+  .tier-toggles input { accent-color:var(--accent); width:15px; height:15px; }
+  .sw { width:12px; height:12px; border-radius:50%; flex:none; }
+
+  /* stats */
+  .stat-grid { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+  .stat { background:var(--surface-2); border-radius:10px; padding:10px 11px; }
+  .stat .v { font-size:21px; font-weight:720; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+  .stat .l { font-size:10.5px; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); font-weight:600; margin-top:1px; }
+  .stat.full { grid-column:1/3; display:flex; justify-content:space-between; align-items:center; }
+  .stat.full .v { font-size:18px; }
+  .stat .accent { color:var(--accent); }
+
+  .impact-panel { display:none; }
+  .impact-panel.on { display:block; }
+  .slider-row { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:12.5px; margin-bottom:9px; }
+  .slider-row input[type=range] { flex:1; accent-color:var(--flip); }
+  .slider-row b { font-variant-numeric:tabular-nums; min-width:34px; text-align:right; }
+  .impact-note { font-size:11px; color:var(--muted); line-height:1.45; margin:6px 0 0; }
+  .impact-result { background:#f4f1fd; border:1px solid #e4dcfb; border-radius:10px; padding:11px 12px; margin-top:11px; }
+  .impact-result .big { font-size:24px; font-weight:730; color:var(--flip); letter-spacing:-.02em; }
+  .impact-result .sub { font-size:12px; color:var(--ink-2); margin-top:2px; }
+
+  .legend { display:flex; flex-direction:column; gap:7px; }
+  .legend .row { display:flex; align-items:center; gap:9px; font-size:12.5px; color:var(--ink-2); }
+  .heatscale { display:flex; align-items:center; gap:7px; font-size:11.5px; color:var(--muted); }
+  .heatbar { display:flex; height:11px; border-radius:3px; overflow:hidden; border:1px solid var(--hair); }
+  .heatbar span { width:22px; }
+
+  .sb-foot { padding:14px 20px; font-size:11px; color:var(--muted); line-height:1.5; }
+  .sb-foot code { background:var(--surface-2); padding:1px 4px; border-radius:3px; }
+
+  /* ---- map ---- */
+  #map { flex:1; height:100%; z-index:1; }
+  .leaflet-popup-content { margin:12px 14px; font-family:system-ui,sans-serif; }
+  .vp { min-width:190px; }
+  .vp .vp-street { font-weight:700; font-size:14px; margin-bottom:2px; }
+  .vp .vp-meta { font-size:11.5px; color:var(--muted); margin-bottom:9px; }
+  .vp .vp-bar { display:flex; height:8px; border-radius:4px; overflow:hidden; margin-bottom:8px; border:1px solid var(--hair); }
+  .vp .vp-row { display:flex; justify-content:space-between; font-size:12.5px; padding:2px 0; }
+  .vp .vp-row .n { color:var(--ink-2); display:flex; align-items:center; gap:6px; }
+  .vp .vp-row b { font-variant-numeric:tabular-nums; }
+  .precinct-tt { background:var(--accent); color:#fff; border:none; font-size:11px; font-weight:700; padding:2px 8px; border-radius:4px; }
+  .pp { min-width:210px; }
+  .pp .pp-name { font-weight:700; font-size:14px; margin-bottom:8px; }
+  .pp .pp-row { display:flex; justify-content:space-between; font-size:12.5px; padding:2px 0; color:var(--ink-2); }
+  .pp .pp-row b { color:var(--ink); font-variant-numeric:tabular-nums; }
+  /* one dot per door */
+  .door-wrap { background:none; border:0; }
+  .door-dot {
+    display:inline-block; width:12px; height:12px; border-radius:50%; border:1.5px solid #fff; box-shadow:0 1px 2px rgba(0,0,0,.4); cursor:pointer;
+  }
+  .door-dot:hover { filter:brightness(1.1); }
+  .door-dot.flip { border-color:var(--flip); box-shadow:0 0 0 2px var(--flip), 0 1px 3px rgba(0,0,0,.4); }
+
+  /* community-center landmarks */
+  .landmark-wrap { background:none; border:0; }
+  .landmark-pin {
+    display:flex; align-items:center; justify-content:center; width:26px; height:26px; border-radius:7px;
+    background:#1b1d19; color:#fff; font-size:14px; line-height:1; border:2px solid #fff;
+    box-shadow:0 2px 6px rgba(0,0,0,.45); cursor:pointer;
+  }
+  .landmark-tt { background:#1b1d19; color:#fff; border:none; font-size:11px; font-weight:700; padding:2px 8px; border-radius:4px; }
+
+  #mobile-toggle { display:none; }
+  @media (max-width:760px) {
+    body { flex-direction:column; }
+    #sidebar { width:100%; height:auto; max-height:46vh; border-right:0; border-bottom:1px solid var(--hair); }
+    #map { height:54vh; }
+  }
+</style>
+</head>
+<body>
+<aside id="sidebar">
+  <div class="sb-head">
+    <p class="eyebrow">Get-Out-The-Vote · Precinct Map</p>
+    <h1>West Side turnout map</h1>
+    <p>7,071 registered voters · 3,745 doors · 10 Dayton precincts around Dakota Center and Sunlight Village. Geocoded from the Montgomery County BOE walking lists.</p>
+  </div>
+
+  <div class="orient">
+    <b>How to read this map.</b> Every dot is one household's door, colored by how the people there vote —
+    <span class="k"><span class="sw" style="background:var(--never)"></span>never</span>,
+    <span class="k"><span class="sw" style="background:var(--lapsed)"></span>lapsed</span>, or
+    <span class="k"><span class="sw" style="background:var(--recent)"></span>regular</span>.
+    The red and amber doors are the best ones to knock. Use the <b>View</b> buttons to switch between finding
+    non-voters, seeing turnout, and projecting a canvass's impact — and <b>click any dot</b> for its address and details.
+  </div>
+
+  <div class="sb-section">
+    <span class="glabel">View</span>
+    <div class="segmented" id="mode">
+      <button data-mode="density" aria-pressed="true">
+        <span class="m-ico" style="background:var(--never);color:#fff">●</span>
+        <span>Target density<small>Where non-voters live</small></span>
+      </button>
+      <button data-mode="heat" aria-pressed="false">
+        <span class="m-ico" style="background:var(--h4);color:#fff">▦</span>
+        <span>Turnout heat<small>Cold vs. hot doors</small></span>
+      </button>
+      <button data-mode="impact" aria-pressed="false">
+        <span class="m-ico" style="background:var(--flip);color:#fff">✦</span>
+        <span>Projected impact<small>Model a canvass</small></span>
+      </button>
+    </div>
+  </div>
+
+  <div class="sb-section">
+    <span class="glabel">Precinct</span>
+    <div class="chips" id="precinct">
+      <button data-pc="all" aria-pressed="true">All</button>
+      <button data-pc="5-A" aria-pressed="false"><span class="cdot" style="background:var(--pc-5a)"></span>5-A</button>
+      <button data-pc="6-B" aria-pressed="false"><span class="cdot" style="background:var(--pc-6b)"></span>6-B</button>
+      <button data-pc="7-A" aria-pressed="false"><span class="cdot" style="background:var(--pc-7a)"></span>7-A</button>
+      <button data-pc="7-B" aria-pressed="false"><span class="cdot" style="background:var(--pc-7b)"></span>7-B</button>
+      <button data-pc="13-A" aria-pressed="false"><span class="cdot" style="background:var(--pc-13a)"></span>13-A</button>
+      <button data-pc="13-B" aria-pressed="false"><span class="cdot" style="background:var(--pc-13b)"></span>13-B</button>
+      <button data-pc="14-B" aria-pressed="false"><span class="cdot" style="background:var(--pc-14b)"></span>14-B</button>
+      <button data-pc="19-A" aria-pressed="false"><span class="cdot" style="background:var(--pc-19a)"></span>19-A</button>
+      <button data-pc="19-B" aria-pressed="false"><span class="cdot" style="background:var(--pc-19b)"></span>19-B</button>
+      <button data-pc="19-C" aria-pressed="false"><span class="cdot" style="background:var(--pc-19c)"></span>19-C</button>
+    </div>
+  </div>
+
+  <div class="sb-section" id="tierSection">
+    <span class="glabel">Show doors colored by</span>
+    <div class="tier-toggles" id="tiers">
+      <label><input type="checkbox" value="never" checked><span class="sw" style="background:var(--never)"></span>Never voted</label>
+      <label><input type="checkbox" value="lapsed" checked><span class="sw" style="background:var(--lapsed)"></span>Lapsed (last voted ≤2020)</label>
+      <label><input type="checkbox" value="recent" checked><span class="sw" style="background:var(--recent)"></span>Recent voter</label>
+    </div>
+  </div>
+
+  <div class="sb-section impact-panel" id="impactPanel">
+    <span class="glabel">Canvass assumptions</span>
+    <div class="slider-row"><span>Lapsed voters converted</span><input type="range" id="rateL" min="0" max="60" value="34"><b id="rateLv">34%</b></div>
+    <div class="slider-row"><span>Never-voters converted</span><input type="range" id="rateN" min="0" max="50" value="20"><b id="rateNv">20%</b></div>
+    <div class="slider-row"><span>Doors reached</span><input type="range" id="reach" min="30" max="100" value="80"><b id="reachv">80%</b></div>
+    <div class="impact-result">
+      <div class="big" id="projNew">+0</div>
+      <div class="sub" id="projSub">projected new voters in the shown area</div>
+    </div>
+    <p class="impact-note"><b>Projection, not results.</b> This models the expected effect of a canvass on the shown doors. To measure <i>actual</i> impact, re-pull the BOE list after the canvass and swap it in — the change in each voter's Last-Voted date is the real number.</p>
+  </div>
+
+  <div class="sb-section">
+    <span class="glabel" id="statScope">All precincts</span>
+    <div class="stat-grid" id="stats"></div>
+  </div>
+
+  <div class="sb-section">
+    <span class="glabel">Legend</span>
+    <div class="legend" id="legend"></div>
+  </div>
+
+  <div class="sb-foot">
+    Prototype on real geocoded data. Tiers from each voter's <code>Last Voted</code> date. Points are placed at the geocoded address (Census Bureau; 24 via OpenStreetMap). Map data © OpenStreetMap contributors. 38 voters at 21 unmappable addresses (cleared/redevelopment blocks) are excluded.
+    <div style="margin-top:8px"><a href="./" style="color:var(--accent);text-decoration:none">← Greenwich Village map</a></div>
+  </div>
+</aside>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="data/westside_precincts_geojson.js"></script>
+<script src="data/westside_voters_geojson.js"></script>
+<script>
+(function () {
+  "use strict";
+  var C = {
+    never:"#d03b3b", lapsed:"#e08a12", recent:"#2f9e46", flip:"#7b5cf0", accent:"#1f6f4f",
+    pc:{"5-A":"#2a78d6","6-B":"#1a9e86","7-A":"#6b52c9","7-B":"#d6602a","13-A":"#b8368a",
+        "13-B":"#5f8f1f","14-B":"#8a6d2f","19-A":"#d43d51","19-B":"#3aa5c9","19-C":"#7a7a2f"},
+    heat:["#eef4fb","#cde2fb","#9ec5f4","#5598e7","#2a78d6","#184f95"]
+  };
+  var FEATURES = (window.VOTERS_GEOJSON||{features:[]}).features;
+  var state = { mode:"density", pc:"all", tiers:{never:true,lapsed:true,recent:true},
+                rateL:0.34, rateN:0.20, reach:0.80 };
+
+  var map = L.map("map", { zoomControl:true }).setView([39.7485, -84.2235], 14);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution:'© <a href="https://openstreetmap.org">OpenStreetMap</a> contributors', maxZoom:19
+  }).addTo(map);
+
+  /* ---- per-precinct aggregates from the voter FEATURES (BOE walking list) ---- */
+  function precinctAgg(pc){
+    var a={registered:0,doors:0,never:0,lapsed:0,recent:0};
+    FEATURES.forEach(function(f){
+      var pr=f.properties; if (pr.precinct!==pc) return;
+      a.registered+=pr.voters; a.doors++; a.never+=pr.never; a.lapsed+=pr.lapsed; a.recent+=pr.recent;
+    });
+    a.target=a.never+a.lapsed;
+    a.turnout=a.registered ? a.recent/a.registered : 0;
+    return a;
+  }
+
+  /* ---- precinct boundaries ---- */
+  if (window.PRECINCTS_GEOJSON) {
+    L.geoJSON(window.PRECINCTS_GEOJSON, {
+      style: function (f) {
+        var lbl = f.properties.NAME_SHORT||"";
+        return { color:C.pc[lbl]||C.accent, weight:2, opacity:.85, fillColor:C.pc[lbl]||C.accent, fillOpacity:.05, dashArray:"6 5" };
+      },
+      onEachFeature: function (f, layer) {
+        var lbl = f.properties.NAME_SHORT||"";
+        var a = precinctAgg(lbl);
+        layer.bindTooltip(lbl, { sticky:true, className:"precinct-tt" });
+        layer.bindPopup('<div class="pp"><div class="pp-name" style="color:'+(C.pc[lbl]||C.accent)+'">Precinct '+lbl+'</div>'+
+          ppRow("Registered voters", a.registered.toLocaleString())+
+          ppRow("Doors", a.doors.toLocaleString())+
+          ppRow("Never voted", a.never.toLocaleString())+
+          ppRow("Lapsed", a.lapsed.toLocaleString())+
+          ppRow("Recent voters", a.recent.toLocaleString())+
+          ppRow("Target universe", a.target.toLocaleString())+
+          ppRow("Turnout (recent share)", Math.round(a.turnout*100)+"%")+
+          '<div class="pp-row" style="margin-top:6px;color:var(--muted);font-size:11px">From BOE walking list</div></div>');
+      }
+    }).addTo(map);
+  }
+  function ppRow(l,v){ return '<div class="pp-row"><span>'+l+'</span><b>'+v+'</b></div>'; }
+
+  /* ---- community-center landmarks (always visible, own pane) ---- */
+  map.createPane("landmarkPane");
+  map.getPane("landmarkPane").style.zIndex = 650;
+  var LANDMARKS = [
+    { name:"Dakota Center", addr:"33 Barnett St", ll:[39.752496, -84.214997] },
+    { name:"Sunlight Village", addr:"2050 Germantown St", ll:[39.742793, -84.228689] }
+  ];
+  LANDMARKS.forEach(function (lm) {
+    var icon = L.divIcon({ className:"landmark-wrap", html:'<span class="landmark-pin">★</span>',
+      iconSize:[26,26], iconAnchor:[13,13] });
+    L.marker(lm.ll, { icon:icon, pane:"landmarkPane", keyboard:false })
+      .bindTooltip(lm.name, { direction:"top", offset:[0,-14], className:"landmark-tt" })
+      .bindPopup('<div class="pp"><div class="pp-name">'+lm.name+'</div>'+ppRow("Address", lm.addr)+'</div>')
+      .addTo(map);
+  });
+
+  /* ---- deterministic per-door projection ---- */
+  function projFlips(pr){ // expected converted voters at a door
+    return state.reach * (pr.lapsed*state.rateL + pr.never*state.rateN);
+  }
+
+  /* ---- door pins (one dot per address; house number lives in the popup) ---- */
+  var doorLayer = L.layerGroup().addTo(map);
+  var streetHeat = {};   // street name -> {recent,total,rate}; recomputed in heat mode
+
+  function passFilter(pr){
+    if (state.pc!=="all" && pr.precinct!==state.pc) return false;
+    if (state.mode==="density" && !state.tiers[pr.dominant]) return false;
+    return true;
+  }
+  // Heat is aggregated by street: every door on a street shares its street's turnout.
+  function computeStreetHeat(){
+    streetHeat = {};
+    FEATURES.forEach(function (f) {
+      var pr = f.properties;
+      if (state.pc!=="all" && pr.precinct!==state.pc) return;
+      var s = streetHeat[pr.street] || (streetHeat[pr.street] = {recent:0, total:0, rate:0});
+      s.recent += pr.recent; s.total += pr.voters;
+    });
+    Object.keys(streetHeat).forEach(function (k){ var s = streetHeat[k]; s.rate = s.total ? s.recent/s.total : 0; });
+  }
+  function heatRate(pr){ var s = streetHeat[pr.street]; return s ? s.rate : pr.turnout; }
+  function fillFor(pr){
+    if (state.mode==="heat") return C.heat[Math.min(5, Math.floor(heatRate(pr)*6))];
+    if (state.mode==="impact") return projFlips(pr) >= 0.5 ? C.flip : (pr.nonvoters>0 ? "#c9ccc1" : C.recent);
+    return C[pr.dominant];
+  }
+  function render() {
+    doorLayer.clearLayers();
+    if (state.mode === "heat") computeStreetHeat();
+    FEATURES.forEach(function (f) {
+      var pr = f.properties; if (!passFilter(pr)) return;
+      var ll = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
+      var fill = fillFor(pr), flip = (state.mode==="impact" && projFlips(pr)>=0.5);
+      var icon = L.divIcon({ className:"door-wrap",
+        html:'<span class="door-dot'+(flip?" flip":"")+'" style="background:'+fill+'"></span>',
+        iconSize:[12,12], iconAnchor:[6,6] });
+      L.marker(ll, { icon:icon, keyboard:false }).bindPopup(popup(pr)).addTo(doorLayer);
+    });
+    renderStats(); renderLegend();
+  }
+
+  function popup(pr){
+    var seg = function(t,n){ return n? '<span style="width:'+(n/pr.voters*100)+'%;background:'+C[t]+'"></span>':""; };
+    return '<div class="vp"><div class="vp-street">'+pr.house+' '+pr.street+'</div>'+
+      '<div class="vp-meta">Precinct '+pr.precinct+' · '+pr.voters+' registered voter'+(pr.voters>1?"s":"")+'</div>'+
+      '<div class="vp-bar">'+seg("never",pr.never)+seg("lapsed",pr.lapsed)+seg("recent",pr.recent)+'</div>'+
+      row("never","Never voted",pr.never)+row("lapsed","Lapsed (≤2020)",pr.lapsed)+row("recent","Recent voter",pr.recent)+
+      (state.mode==="heat" && streetHeat[pr.street] ? '<div class="vp-row" style="margin-top:6px;border-top:1px solid var(--hair);padding-top:6px"><span class="n">'+pr.street+' turnout</span><b>'+Math.round(streetHeat[pr.street].rate*100)+'%</b></div>' : "")+
+      (state.mode==="impact" && projFlips(pr)>=0.5 ? '<div class="vp-row" style="margin-top:6px;color:'+C.flip+';font-weight:700">✦ Likely to convert if canvassed</div>' : "")+
+      '</div>';
+  }
+  function row(t,l,n){ return '<div class="vp-row"><span class="n"><span class="sw" style="width:9px;height:9px;background:'+C[t]+'"></span>'+l+'</span><b>'+n+'</b></div>'; }
+
+  /* ---- stats ---- */
+  function agg(){
+    var a={never:0,lapsed:0,recent:0,total:0,doors:0,proj:0};
+    FEATURES.forEach(function(f){ var pr=f.properties;
+      if (state.pc!=="all" && pr.precinct!==state.pc) return;
+      a.never+=pr.never; a.lapsed+=pr.lapsed; a.recent+=pr.recent; a.total+=pr.voters; a.doors++;
+      a.proj += projFlips(pr);
+    });
+    return a;
+  }
+  function renderStats(){
+    var a=agg(), el=document.getElementById("stats");
+    document.getElementById("statScope").textContent = state.pc==="all" ? "All precincts" : "Precinct "+state.pc;
+    var target=a.never+a.lapsed, to=a.total?Math.round(a.recent/a.total*100):0;
+    if (state.mode==="impact"){
+      var proj=Math.round(a.proj), afterTo=a.total?Math.round((a.recent+a.proj)/a.total*100):0;
+      el.innerHTML =
+        stat(a.total.toLocaleString(),"Registered")+stat(target.toLocaleString(),"Target universe","never")+
+        stat("+"+proj.toLocaleString(),"Projected new","flip")+stat(to+"% → "+afterTo+"%","Turnout");
+      document.getElementById("projNew").textContent = "+"+proj.toLocaleString();
+      document.getElementById("projSub").textContent = "projected new voters · "+(state.pc==="all"?"all precincts":state.pc)+" · "+Math.round(a.proj/target*100||0)+"% of target universe";
+    } else {
+      el.innerHTML =
+        stat(a.total.toLocaleString(),"Registered")+stat(a.doors.toLocaleString(),"Doors")+
+        stat(a.never.toLocaleString(),"Never voted","never")+stat(a.lapsed.toLocaleString(),"Lapsed","lapsed")+
+        statFull(target.toLocaleString()+" ("+Math.round(target/a.total*100)+"%)","Target universe")+
+        statFull(to+"%","2024-era turnout (recent voters)");
+    }
+  }
+  function stat(v,l,c){ return '<div class="stat"><div class="v'+(c?" ":"")+'" '+(c?'style="color:var(--'+c+')"':'')+'>'+v+'</div><div class="l">'+l+'</div></div>'; }
+  function statFull(v,l){ return '<div class="stat full"><span class="l">'+l+'</span><span class="v accent">'+v+'</span></div>'; }
+
+  /* ---- legend ---- */
+  function renderLegend(){
+    var el=document.getElementById("legend");
+    if (state.mode==="heat"){
+      el.innerHTML = '<div class="heatscale">Low <span class="heatbar">'+C.heat.map(function(h){return '<span style="background:'+h+'"></span>';}).join("")+'</span> High turnout</div>'+
+        '<div class="row">Each street shaded by its overall turnout (recent-voter share)</div>';
+    } else if (state.mode==="impact"){
+      el.innerHTML = lg(C.flip,"Likely to convert (projected)")+lg("#c9ccc1","Non-voter, lower odds")+lg(C.recent,"Already a recent voter");
+    } else {
+      el.innerHTML = lg(C.never,"Mostly never-voted")+lg(C.lapsed,"Mostly lapsed")+lg(C.recent,"Mostly recent voters")+
+        '<div class="row" style="color:var(--muted);font-size:11px;margin-top:2px">Each dot = one door · click for the address</div>';
+    }
+  }
+  function lg(c,l){ return '<div class="row"><span class="sw" style="background:'+c+'"></span>'+l+'</div>'; }
+
+  /* ---- controls ---- */
+  document.getElementById("mode").addEventListener("click", function(e){
+    var b=e.target.closest("button"); if(!b) return;
+    state.mode=b.dataset.mode;
+    [].forEach.call(this.children,function(x){ x.setAttribute("aria-pressed", x===b); });
+    document.getElementById("tierSection").style.display = state.mode==="density" ? "" : "none";
+    document.getElementById("impactPanel").classList.toggle("on", state.mode==="impact");
+    render();
+  });
+  document.getElementById("precinct").addEventListener("click", function(e){
+    var b=e.target.closest("button"); if(!b) return;
+    state.pc=b.dataset.pc;
+    [].forEach.call(this.children,function(x){ x.setAttribute("aria-pressed", x===b); });
+    render(); fitPrecinct();
+  });
+  document.getElementById("tiers").addEventListener("change", function(e){
+    state.tiers[e.target.value]=e.target.checked; render();
+  });
+  function slider(id, key, isPct){
+    var s=document.getElementById(id), out=document.getElementById(id+"v");
+    s.addEventListener("input", function(){ state[key]=(+s.value)/100; out.textContent=s.value+"%"; render(); });
+  }
+  slider("rateL","rateL"); slider("rateN","rateN"); slider("reach","reach");
+
+  function fitPrecinct(){
+    if (state.pc==="all"){ map.setView([39.7485,-84.2235],14); return; }
+    var pts=FEATURES.filter(function(f){return f.properties.precinct===state.pc;})
+      .map(function(f){return [f.geometry.coordinates[1],f.geometry.coordinates[0]];});
+    if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.12));
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>
