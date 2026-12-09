@@ -92,3 +92,141 @@ EOF
 cp NAME_share.html deploy/site/NAME.html
 cd deploy && railway up
 ```
+
+---
+
+# Citywide map from the Secretary of State voter file
+
+`dayton_map.html` covers all of Dayton, election by election, from the SOS
+county voter file rather than BOE walking-list PDFs. Five steps, all
+stdlib-only, all writing to `data/dayton_*` (gitignored):
+
+```
+python3 scripts/sos_import.py ~/Downloads/MONTGOMERY.txt --prefix dayton
+python3 scripts/sos_geocode.py --prefix dayton
+python3 scripts/sos_boundaries.py --prefix dayton --neighborhoods ../neighborhood_map/static/js/neighborhoods.json
+python3 scripts/sos_polling.py ~/Downloads/precinctcounts.csv --prefix dayton   # optional: BOE polling places
+python3 scripts/sos_build.py --prefix dayton
+python3 scripts/sos_bundle.py --prefix dayton          # dayton_share.html, no addresses
+python3 scripts/sos_bundle.py --prefix dayton --doors  # dayton_doors_share.html, address-level
+```
+
+Preview locally with `python3 -m http.server` and open `dayton_map.html`.
+
+## When SOS posts a new file (e.g. November 2026 history)
+
+Download the county file again from ohiosos.gov (Voter Files Download ->
+Montgomery) and re-run `sos_import.py`, `sos_geocode.py`, `sos_build.py`,
+`sos_bundle.py`. Nothing in the page is hard-coded to an election:
+
+- `sos_import.py` prints every election column and flags ones that are still
+  empty as PENDING. When "GENERAL 2026-11-03" shows a vote count instead of
+  PENDING, the data has landed.
+- `sos_geocode.py` keeps an address-keyed cache
+  (`data/dayton_geocode_cache.csv`), so only new addresses hit the Census
+  geocoder. Add `--nominatim 500` to try OpenStreetMap for the misses.
+- The map defaults to the newest posted election and picks its like-for-like
+  comparison (Nov 2026 midterm -> Nov 2022 midterm) automatically.
+
+## Polling places
+
+`sos_polling.py` reads the Board of Elections precinct list (precinct,
+polling place name and address, registered voters by party), geocodes the
+places and writes `data/dayton_polling.csv`. When that file exists,
+`sos_build.py` groups precincts by it and the map shows a square for each
+polling place. Without it the build falls back to the polling codes on the
+county GIS precinct layer, which are out of date (49 codes for 36 real
+places). Hand-corrected lat/lon in `dayton_polling.csv` survive a re-run.
+Re-run it if the BOE moves polling places.
+
+## Official results (Board of Elections)
+
+`boe_results.py` turns one BOE "precinct by precinct" canvass into
+`data/results/dayton_{date}.csv` (precinct, contest, choice, party, votes).
+`sos_build.py` picks up every file in `data/results/` and the map gains an
+"Official results" view: certified turnout and party vote share by precinct,
+polling place or ward, for 16 elections from Mar 2020 to Nov 2026.
+
+```
+pip install pdfplumber        # only needed for the PDF reports
+python3 scripts/boe_results.py data/11032026pp-Official-Final.pdf --date 2026-11-03 --prefix dayton
+python3 scripts/boe_results.py ../lots/new_monty_lots/data/raw/elections24 --date 2024-11-05 --prefix dayton
+python3 scripts/sos_build.py --prefix dayton
+```
+
+The source is one of:
+
+- the BOE PDF titled "Precinct by Precinct" / "Statement of Votes Cast"
+  (Electionware layout). Not the "Election Summary Report": that one has
+  county totals only.
+- the BOE's own CSV or .xlsx export of the same report (2021, Aug 2022).
+- a folder of CSVs already parsed for the lots/new_monty_lots project.
+
+Every run prints its checks. Read that output; zero problems is the bar.
+
+- each precinct's choices add up to its "Total Votes Cast"
+- every column adds up to the report's own "Totals" row (PDF and BOE CSV)
+- no precinct gets two different numbers for the same choice. Wide contests
+  are printed twice, the second copy cut off at the page edge and finished
+  on a later page; copies are read once, not added.
+
+Loaded (all with every Dayton check passing):
+
+| Election | Source | Notes |
+|---|---|---|
+| Mar 2020, Nov 2020 | PDF | 95 precincts, `--expect 95` |
+| May 2021 | BOE CSV | 95 precincts; matches the PDF number for number |
+| Nov 2021 | BOE CSV | 95 precincts |
+| May 2022, Nov 2022 | PDF | |
+| Aug 2022 | BOE .xlsx | second 2022 primary (state legislature) |
+| May 2023, Aug 2023 | PDF | |
+| Nov 2023, Nov 2024, Nov 2025 | lots CSV folders | |
+| Mar 2024, May 2025, May 2026, Nov 2026 | PDF | |
+
+Known oddities, all in the source reports:
+
+- In three reports the BOE's own "Totals" row is wrong for one contest and
+  the importer says so: Nov 2020 Miami Valley CTC levy, May 2022 REP
+  Governor, Aug 2022 REP State Senator and State Central Committee (5th
+  District), May 2023 Vandalia-Butler income tax. The precinct rows are
+  fine (Dayton's row checks pass). The Nov 2023 lots folder has a duplicate
+  row for a Preble County contest outside Dayton.
+- Candidate names in the PDFs are printed sideways and come out with words
+  out of order; the party tag is reliable and is what the map uses.
+
+How the map uses them:
+
+- Dayton redrew its precinct lines in early 2022 (95 precincts became 92,
+  and many others moved). Ward totals did not change, so Mar 2020, Nov 2020,
+  May 2021 and Nov 2021 are shown **by ward only**. Do not compare a precinct or
+  polling place across that line.
+- Primaries: the party-share buttons show which party's ballot voters
+  asked for (`ballots_dem` / `ballots_rep` / `ballots_lib` in
+  `_statistics`), not a contest.
+- Odd-year and special elections have no partisan citywide contest, so they
+  show turnout only.
+
+## Partner activity
+
+`interventions/dayton_interventions.csv` drives the pins:
+`name,partner,type,address,lat,lon,start,end,notes,example`. Rows need
+lat/lon (`fetch_precincts.py --locate "address"` prints them). Set
+`example` to 1 for placeholders; the map labels them as such. Re-run
+`sos_build.py` after editing.
+
+## What the numbers mean
+
+Everything is computed from people registered in Dayton on the file date,
+at their current address:
+
+- eligible(e): registered on/before election e. voted(e): any mark in that
+  election's column. Turnout = voted / eligible.
+- The file only contains people still on the rolls. Voters who lapsed, moved
+  away or were cancelled are gone, so older elections skew toward steady
+  voters and their turnout reads HIGHER than the official results (Nov 2020
+  shows ~75% here). Compare areas with each other, or with the city, rather
+  than reading old turnout as an absolute. The map's "Change" view subtracts
+  the citywide change by default for this reason.
+- The file records who voted, never how. Candidate vote shares (e.g. the
+  Libertarian pattern at specific polling places) need BOE precinct results.
+- Areas with fewer than 10 voters are suppressed on the map.

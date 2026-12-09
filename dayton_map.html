@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Dayton voting map — turnout and change by election</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+
+<style>
+  :root {
+    --plane:#f7f8f6; --surface:#ffffff; --surface-2:#f1f3ef; --ink:#10120f; --ink-2:#53564f;
+    --muted:#7d8077; --hair:#e3e5dd; --accent:#1f6f4f; --accent-soft:#e2efe8;
+    --city:#9dc8f7; --city-on:#1b64be; --sel:#f47230; --warn-bg:#fff6dd; --warn-line:#f0dfa8;
+    --shadow:0 1px 2px rgba(16,18,15,.05), 0 8px 24px rgba(16,18,15,.07);
+    --sidebar-w:372px;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; }
+  body {
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--plane);
+    display:flex; height:100vh; overflow:hidden; -webkit-font-smoothing:antialiased;
+  }
+  button, select { font:inherit; color:inherit; }
+
+  #sidebar {
+    width:var(--sidebar-w); flex:none; background:var(--surface); border-right:1px solid var(--hair);
+    display:flex; flex-direction:column; overflow-y:auto; z-index:1200;
+  }
+  .sb-head { padding:18px 20px 14px; border-bottom:1px solid var(--hair); }
+  .eyebrow { font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); font-weight:700; margin:0 0 5px; }
+  .sb-head h1 { font-size:19px; line-height:1.2; margin:0; letter-spacing:-.01em; font-weight:720; }
+  .sb-head p { font-size:12.5px; color:var(--ink-2); margin:7px 0 0; line-height:1.5; }
+  .banner { padding:10px 20px; background:var(--warn-bg); border-bottom:1px solid var(--warn-line); font-size:12px; line-height:1.5; color:var(--ink-2); }
+  .banner b { color:var(--ink); }
+  .sb-section { padding:14px 20px; border-bottom:1px solid var(--hair); }
+  .glabel { font-size:10.5px; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); font-weight:700; display:block; margin-bottom:9px; }
+  .hint { font-size:11.5px; color:var(--muted); line-height:1.45; margin:8px 0 0; }
+
+  .segmented { display:flex; flex-direction:column; gap:4px; }
+  .segmented button {
+    font-size:13px; text-align:left; border:1px solid var(--hair); background:var(--surface);
+    color:var(--ink-2); padding:8px 12px; border-radius:9px; cursor:pointer;
+  }
+  .segmented button:hover { background:var(--surface-2); color:var(--ink); }
+  .segmented button[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-soft); color:var(--ink); font-weight:650; }
+  .segmented small { display:block; font-size:11px; color:var(--muted); font-weight:400; margin-top:1px; }
+
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chips button {
+    font-size:12.5px; border:1px solid var(--hair); border-radius:999px; background:var(--surface);
+    color:var(--ink-2); padding:5px 11px; cursor:pointer;
+  }
+  .chips button:hover { background:var(--surface-2); }
+  .chips button[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-soft); color:var(--ink); font-weight:650; }
+
+  .field { display:grid; grid-template-columns:74px 1fr; align-items:center; gap:8px; margin-bottom:7px; font-size:12.5px; color:var(--ink-2); }
+  .field select { width:100%; padding:6px 8px; border:1px solid var(--hair); border-radius:8px; background:var(--surface); font-size:13px; }
+  .check { display:flex; gap:8px; align-items:flex-start; font-size:12.5px; color:var(--ink-2); margin-top:8px; cursor:pointer; line-height:1.4; }
+  .check input { accent-color:var(--accent); margin-top:2px; }
+  .dim { opacity:.4; pointer-events:none; }
+
+  /* trend chart */
+  #trend { width:100%; display:block; }
+  #trend text { font-size:9px; fill:var(--muted); font-family:inherit; }
+  #trend .bar { cursor:pointer; }
+  .tlegend { display:flex; gap:14px; font-size:11.5px; color:var(--ink-2); margin-bottom:6px; flex-wrap:wrap; }
+  .tlegend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  .tlegend i.dot { border-radius:50%; }
+  #tip {
+    position:fixed; z-index:5000; pointer-events:none; background:#1b1d19; color:#fff; font-size:11.5px; line-height:1.45;
+    padding:6px 9px; border-radius:6px; display:none; max-width:240px; box-shadow:var(--shadow);
+  }
+
+  /* selection card (floats over the map) */
+  #selCard { position:absolute; top:12px; right:12px; z-index:850; width:310px; max-width:calc(100% - 24px); max-height:calc(100% - 50px); overflow:auto; display:none; }
+  .card { background:rgba(255,255,255,.97); border:1px solid var(--hair); border-radius:11px; padding:13px 14px; box-shadow:var(--shadow); }
+  .card h3 { margin:0 0 2px; font-size:14.5px; font-weight:700; }
+  .card .sub { font-size:11.5px; color:var(--muted); margin-bottom:9px; line-height:1.4; }
+  .kv { display:flex; justify-content:space-between; gap:10px; font-size:12.5px; padding:2.5px 0; color:var(--ink-2); }
+  .kv b { color:var(--ink); font-variant-numeric:tabular-nums; font-weight:650; white-space:nowrap; }
+  .kv.big { margin-top:7px; padding-top:8px; border-top:1px solid var(--hair); font-size:13px; color:var(--ink); }
+  .kv.big b { font-size:15px; }
+  .tag { display:inline-block; font-size:10px; letter-spacing:.06em; text-transform:uppercase; font-weight:700; background:var(--warn-bg);
+    border:1px solid var(--warn-line); color:#7a5a00; padding:1px 6px; border-radius:4px; margin-left:6px; vertical-align:1px; }
+  .linkbtn { background:none; border:0; padding:0; color:var(--accent); cursor:pointer; font-size:12px; text-decoration:underline; }
+  .btn { border:1px solid var(--hair); background:var(--surface); border-radius:8px; padding:7px 11px; font-size:12.5px; cursor:pointer; color:var(--ink-2); }
+  .btn:hover { background:var(--surface-2); color:var(--ink); }
+  .btn[aria-pressed="true"] { border-color:var(--sel); background:#fff0e8; color:var(--ink); font-weight:650; }
+
+  .legend .row { display:flex; align-items:center; gap:9px; font-size:12.5px; color:var(--ink-2); padding:2px 0; font-variant-numeric:tabular-nums; }
+  .legend .sw { width:22px; height:13px; border-radius:3px; flex:none; border:1px solid rgba(0,0,0,.08); }
+  .legend .sw.dot { width:13px; border-radius:50%; }
+  .ilegend .row { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ink-2); padding:2px 0; }
+
+  details.about { font-size:12px; color:var(--ink-2); line-height:1.55; }
+  details.about summary { cursor:pointer; font-weight:650; color:var(--ink); font-size:12.5px; }
+  details.about ul { padding-left:17px; margin:8px 0 0; }
+  details.about li { margin-bottom:6px; }
+  .sb-foot { padding:14px 20px; font-size:11px; color:var(--muted); line-height:1.5; }
+  .sb-foot a { color:var(--accent); text-decoration:none; }
+
+  #mapwrap { flex:1; position:relative; height:100%; }
+  #map { position:absolute; inset:0; z-index:1; background:#eef0ec; }
+  .leaflet-interactive:focus { outline:none; }
+.chips button:disabled { opacity:.38; cursor:not-allowed; }
+.ppin { width:10px; height:10px; margin:2px; background:#10120f; border:2px solid #fff; box-shadow:0 0 0 1px #10120f; cursor:pointer; }
+  .leaflet-tile-pane { filter:grayscale(1) contrast(.85) brightness(1.08); }
+  #mapnote {
+    position:absolute; top:12px; left:50%; transform:translateX(-50%); z-index:900; background:#1b1d19; color:#fff;
+    font-size:12.5px; padding:7px 13px; border-radius:999px; box-shadow:var(--shadow); display:none; white-space:nowrap;
+  }
+  #maptitle {
+    position:absolute; left:56px; top:12px; z-index:800; background:rgba(255,255,255,.94); border:1px solid var(--hair);
+    border-radius:9px; padding:7px 11px; font-size:12.5px; box-shadow:var(--shadow); max-width:min(480px, calc(100% - 80px));
+  }
+  #maptitle b { display:block; font-size:13.5px; }
+  #maptitle span { color:var(--ink-2); }
+  .leaflet-tooltip.utt { background:#1b1d19; color:#fff; border:none; font-size:11.5px; padding:5px 9px; border-radius:6px; line-height:1.45; }
+  .leaflet-tooltip.utt:before { display:none; }
+  .leaflet-popup-content { margin:12px 14px; font-family:system-ui,sans-serif; font-size:12.5px; line-height:1.5; }
+  .ipin-wrap { background:none; border:0; }
+  .ipin { display:flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:50% 50% 50% 2px; transform:rotate(-45deg);
+    border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.45); cursor:pointer; }
+  .ipin span { transform:rotate(45deg); color:#fff; font-size:11px; font-weight:800; }
+
+  /* table view */
+  #tablepanel { position:absolute; inset:0; z-index:1000; background:var(--surface); display:none; flex-direction:column; }
+  #tablepanel.on { display:flex; }
+  .tp-head { display:flex; align-items:center; gap:10px; padding:12px 18px; border-bottom:1px solid var(--hair); }
+  .tp-head h2 { font-size:15px; margin:0; flex:1; }
+  .tp-body { overflow:auto; flex:1; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; }
+  th, td { padding:6px 12px; text-align:right; border-bottom:1px solid var(--hair); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  th { position:sticky; top:0; background:var(--surface-2); cursor:pointer; font-weight:650; color:var(--ink-2); user-select:none; }
+  tbody tr { cursor:pointer; }
+  tbody tr:hover { background:var(--surface-2); }
+
+  @media (max-width:760px) {
+    #selCard { top:auto; bottom:8px; right:8px; left:8px; width:auto; max-height:60%; }
+    #maptitle { display:none; }
+    body { flex-direction:column; }
+    #sidebar { width:100%; height:auto; max-height:50vh; border-right:0; border-bottom:1px solid var(--hair); }
+    #mapwrap { height:50vh; flex:none; }
+  }
+</style>
+</head>
+<body>
+<aside id="sidebar">
+  <div class="sb-head">
+    <p class="eyebrow">First draft · for discussion</p>
+    <h1>How Dayton voted, election by election</h1>
+    <p id="headline"></p>
+  </div>
+  <div class="banner" id="banner" style="display:none"></div>
+
+  <div class="sb-section">
+    <span class="glabel">What to show</span>
+    <div class="segmented" id="metric">
+      <button data-v="turnout">Turnout<small>Share of registered voters who voted</small></button>
+      <button data-v="change">Change between two elections<small>Where turnout rose or fell</small></button>
+      <button data-v="first">First-time voters<small>Share of voters casting their first ballot</small></button>
+      <button data-v="newreg">New registrations<small>Registered in the year before the election</small></button>
+      <button data-v="untapped">Not yet voting<small>Registered, but no vote in 4+ years or ever</small></button>
+      <button data-v="official" id="officialBtn" style="display:none">Official results<small>Certified turnout and party vote share, by precinct</small></button>
+    </div>
+  </div>
+
+  <div class="sb-section" id="electionSection">
+    <span class="glabel">Election</span>
+    <div class="field"><span id="lblB">Election</span><select id="selB" aria-label="Election"></select></div>
+    <div id="ofRows" style="display:none">
+      <div class="chips" id="ow" style="margin:2px 0 10px">
+        <button data-v="turnout">Turnout</button><button data-v="DEM">Democratic</button><button data-v="REP">Republican</button><button data-v="LIB">Libertarian</button>
+      </div>
+      <div class="field" id="rowC"><span>Contest</span><select id="selC" aria-label="Contest"></select></div>
+      <label class="check"><input type="checkbox" id="och"><span>Show change since an earlier election</span></label>
+      <p class="hint" id="ofWardNote" style="display:none;margin:6px 0 0">Dayton redrew its precinct lines in early 2022 (95 precincts became 92). Results from 2020 and 2021 are shown by ward, which did not change.</p>
+    </div>
+    <div class="field" id="rowA"><span>Compared to</span><select id="selA" aria-label="Comparison election"></select></div>
+    <label class="check" id="rowRel"><input type="checkbox" id="rel" checked>
+      <span>Measure against Dayton as a whole <span style="color:var(--muted)">(subtract the citywide change, so the map shows who moved more or less than the city)</span></span></label>
+    <div style="margin-top:12px">
+      <div class="tlegend" id="tlegend"></div>
+      <svg id="trend" viewBox="0 0 332 132" role="img" aria-label="Turnout by election"></svg>
+      <p class="hint">Click a bar to map that election. Click any area or pin on the map to see its numbers next to Dayton's.</p>
+    </div>
+  </div>
+
+  <div class="sb-section" id="groupSection">
+    <span class="glabel">Voters</span>
+    <div class="chips" id="group"></div>
+  </div>
+
+  <div class="sb-section">
+    <span class="glabel">Map by</span>
+    <div class="chips" id="level">
+      <button data-v="precinct">Precinct</button>
+      <button data-v="poll">Polling place</button>
+      <button data-v="ward">Ward</button>
+      <button data-v="hood">Neighborhood</button>
+      <button data-v="hex">Blocks</button>
+      <button data-v="doors" id="doorsChip" style="display:none">Doors</button>
+    </div>
+    <p class="hint" id="levelHint"></p>
+  </div>
+
+  <div class="sb-section">
+    <span class="glabel">Legend</span>
+    <div class="legend" id="legend"></div>
+    <div style="margin-top:10px"><button class="btn" id="tableBtn">View as table</button></div>
+  </div>
+
+  <div class="sb-section">
+    <span class="glabel">Partner activity</span>
+    <div class="ilegend" id="ilegend"></div>
+    <p class="hint" id="ihint"></p>
+    <div style="display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap">
+      <button class="btn" id="pinBtn" aria-pressed="false">Test a location</button>
+      <label class="check" style="margin:0"><input type="checkbox" id="showI" checked><span>Show pins</span></label>
+      <label class="check" style="margin:0" id="showPwrap"><input type="checkbox" id="showP"><span>Show polling places</span></label>
+    </div>
+    <div style="margin-top:10px">
+      <span style="font-size:12px;color:var(--ink-2)">Area around a pin</span>
+      <div class="chips" id="radius" style="margin-top:6px">
+        <button data-v="402">¼ mile</button><button data-v="805">½ mile</button><button data-v="1609">1 mile</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sb-section">
+    <details class="about">
+      <summary>How to read these numbers</summary>
+      <ul id="aboutList"></ul>
+    </details>
+  </div>
+
+  <div class="sb-foot" id="foot"></div>
+</aside>
+
+<div id="mapwrap">
+  <div id="map"></div>
+  <div id="maptitle"></div>
+  <div id="mapnote"></div>
+  <div id="selCard"></div>
+  <div id="tablepanel">
+    <div class="tp-head"><h2 id="tpTitle"></h2><button class="btn" id="csvBtn">Download CSV</button><button class="btn" id="tpClose">Back to map</button></div>
+    <div class="tp-body"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+  </div>
+</div>
+<div id="tip"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="data/dayton_data.js"></script>
+<script src="data/dayton_doors.js" onerror="void 0"></script>
+<script>
+(function () {
+  "use strict";
+  var D = window.VI_DATA, DOORS = window.VI_DOORS || null;
+  if (!D) { document.body.innerHTML = '<p style="padding:30px">Data file missing. Run <code>python3 scripts/sos_build.py --prefix dayton</code>.</p>'; return; }
+  var EL = D.elections, NE = EL.length, NM = 4, MIN_N = 10;
+  var SEQ = ["#e4f0fe","#b6d5f8","#84b9f3","#519ced","#2370cd","#0e3d7e"];
+  var DIV = ["#c23b34","#e58f84","#f5cdc6","#ebebeb","#b6d5f8","#6aabf1","#1b64be"];
+  var NODATA = "#d9dbd4";
+  var TYPE_COLORS = ["#6a4ce2","#00b894","#f2a600","#ee7fac","#008a17","#ec4647"];
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ---------- helpers over the flat [group][election][metric] rows ---------- */
+  function at(row, g, e, m) { return row[(g * NE + e) * NM + m]; }
+  function addRows(a, b) { for (var i = 0; i < b.length; i++) a[i] += b[i]; return a; }
+  function zeros(n) { var a = new Array(n); for (var i = 0; i < n; i++) a[i] = 0; return a; }
+  var W = D.groups.length * NE * NM;
+  function sumUnits(list) {
+    var row = zeros(W), s = [0,0,0,0];
+    list.forEach(function (u) { addRows(row, u.row); addRows(s, u.s); });
+    return { row:row, s:s };
+  }
+  function pct(x, d) { return x == null ? "–" : (x * 100).toFixed(d == null ? 1 : d) + "%"; }
+  function pts(x) { return x == null ? "–" : (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x * 100).toFixed(1) + " pts"; }
+  function num(n) { return n.toLocaleString(); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]; }); }
+
+  /* ---------- units per geography level ---------- */
+  function mkUnits(lv, namer) {
+    return lv.ids.map(function (id, i) { return { id:id, name:namer(id), row:lv.d[i], s:lv.s[i], layers:[] }; });
+  }
+  var U = {};
+  U.precinct = mkUnits(D.precinct, function (id) { return "Precinct " + id; });
+  U.precinct.forEach(function (u, i) { u.ward = D.precinct.ward[i]; u.poll = D.precinct.poll[i]; });
+  function groupPrecincts(key, namer) {
+    var m = {}, out = [];
+    U.precinct.forEach(function (u) { (m[u[key]] || (m[u[key]] = [])).push(u); });
+    Object.keys(m).forEach(function (k) {
+      var t = sumUnits(m[k]);
+      out.push({ id:k, name:namer(k, m[k]), row:t.row, s:t.s, layers:[], members:m[k] });
+    });
+    return out;
+  }
+  U.ward = groupPrecincts("ward", function (k) { return "Ward " + k; });
+  U.ward.sort(function (a, b) { return a.id - b.id; });
+  var POLLS = D.polls || [];
+  U.poll = groupPrecincts("poll", function (k, mem) {
+    return POLLS.length ? k : "Polling place for " + mem.map(function (u) { return u.id; }).join(", ");
+  });
+  POLLS.forEach(function (p) { p.unit = U.poll.filter(function (u) { return u.id === p.name; })[0]; if (p.unit) p.unit.place = p; });
+  U.hood = mkUnits(D.hood, function (id) { return id; });
+  U.hex = mkUnits(D.hex, function () { return "Block area"; });
+  var CITY = sumUnits(U.precinct); CITY.name = "Dayton";
+
+  /* ---------- official Board of Elections results (precinct-based levels only) ---------- */
+  var OF = D.official || [], ALLPI = U.precinct.map(function (u, i) { return i; });
+  var PARTY = { DEM:"Democratic", REP:"Republican", LIB:"Libertarian" };
+  U.precinct.forEach(function (u, i) { u.pi = [i]; });
+  U.ward.concat(U.poll).forEach(function (u) { u.pi = u.members.map(function (m) { return m.pi[0]; }); });
+  // Elections run on older precinct lines (before 2022) are kept by ward: their arrays are marked .w and
+  // read through pi.wi (ward indexes), which only whole wards and the city have.
+  var OW = D.official_wards || [];
+  U.ward.forEach(function (u) { u.pi.wi = [OW.indexOf(String(u.id))]; });
+  ALLPI.wi = OW.map(function (w, i) { return i; });
+  OF.forEach(function (o) {
+    if (o.by !== "ward") return;
+    o.reg.w = o.bal.w = true;
+    o.contests.forEach(function (c) { c.tot.w = true; Object.keys(c.v).forEach(function (k) { c.v[k].w = true; }); });
+  });
+  function ofWard(e) { return OF[e].by === "ward"; }
+  function ofWardOnly() { return ofWard(state.ob) || (state.och && ofWard(state.oa)); }
+  function ofSum(arr, pi) { if (arr.w) pi = pi.wi || []; var t = 0; for (var i = 0; i < pi.length; i++) t += arr[pi[i]]; return t; }
+  function ofContest(e) {           // the chosen contest in election b; the same office in any other election
+    var cb = OF[state.ob].contests[state.oc]; if (e === state.ob || !cb) return cb || null;
+    return OF[e].contests.filter(function (c) { return c.key === cb.key; })[0] || null;
+  }
+  function ofVal(pi, e, what) {
+    what = what || state.ow;
+    if (what === "turnout") { var r = ofSum(OF[e].reg, pi); return r >= MIN_N ? ofSum(OF[e].bal, pi) / r : null; }
+    var c = ofContest(e); if (!c || !c.v[what]) return null;
+    var t = ofSum(c.tot, pi); return t >= MIN_N ? ofSum(c.v[what], pi) / t : null;
+  }
+  function ofLike(b) {
+    for (var i = b - 1; i >= 0; i--) if (OF[i].flavor === OF[b].flavor) return i;
+    return Math.max(0, b - 1);
+  }
+  function isOf() { return state.metric === "official"; }
+  function isDiff() { return state.metric === "change" || (isOf() && state.och); }
+  function ofWhat() {
+    var c = ofContest(state.ob);
+    return state.ow === "turnout" ? "Official turnout" : c && c.key === "ballot" ? PARTY[state.ow] + " share of primary ballots" : PARTY[state.ow] + " share of the vote for " + (c ? c.name : "—");
+  }
+  function ofNone(c) { return c && c.key === "ballot" ? "No " + PARTY[state.ow] + " primary ballot" : "No " + PARTY[state.ow] + " candidate" + (c ? " for " + esc(c.name) : ""); }
+
+  var H = D.meta.hex, SQ3 = Math.sqrt(3);
+  function hexCenter(q, r) {
+    var x = H.size * SQ3 * (q + r / 2), y = H.size * 1.5 * r;
+    return [H.lat0 + y / H.ky, H.lon0 + x / H.kx, x, y];
+  }
+  U.hex.forEach(function (u) { u.c = hexCenter(u.id[0], u.id[1]); });
+
+  /* ---------- state ---------- */
+  var posted = EL.map(function (e, i) { return i; }).filter(function (i) { return !EL[i].pending; });
+  var latest = posted[posted.length - 1];
+  function likeFor(b) {
+    var i, e = EL[b];
+    for (i = b - 1; i >= 0; i--) if (!EL[i].pending && EL[i].type === e.type && EL[i].flavor === e.flavor && EL[i].id.slice(5, 7) === e.id.slice(5, 7)) return i;
+    for (i = b - 1; i >= 0; i--) if (!EL[i].pending && EL[i].type === e.type && EL[i].flavor === e.flavor) return i;
+    for (i = b - 1; i >= 0; i--) if (!EL[i].pending && EL[i].type === e.type) return i;
+    return Math.max(0, b - 1);
+  }
+  var state = { metric:"turnout", b:latest, a:likeFor(latest), rel:true, g:0, level:"precinct", radius:805, sel:null, pinMode:false,
+    ob:Math.max(0, OF.length - 1), oa:0, ow:"turnout", oc:0, och:false };
+  if (OF.length) state.oa = ofLike(state.ob);
+
+  /* ---------- metric ---------- */
+  function turnout(row, g, e) { var E = at(row, g, e, 0); return E >= MIN_N ? at(row, g, e, 1) / E : null; }
+  var cityChange = 0;
+  function value(u) {
+    var g = state.g, b = state.b, r = u.row;
+    switch (state.metric) {
+      case "turnout": return turnout(r, g, b);
+      case "change":
+        var tb = turnout(r, g, b), ta = turnout(r, g, state.a);
+        return tb == null || ta == null ? null : tb - ta - (state.rel ? cityChange : 0);
+      case "first": var V = at(r, g, b, 1); return V >= MIN_N ? at(r, g, b, 2) / V : null;
+      case "newreg": var E = at(r, g, b, 0); return E >= MIN_N ? at(r, g, b, 3) / E : null;
+      case "untapped": return u.s[0] >= MIN_N ? (u.s[1] + u.s[2]) / u.s[0] : null;
+      case "official":
+        if (!u.pi) return null;
+        var ob = ofVal(u.pi, state.ob); if (!state.och) return ob;
+        var oa = ofVal(u.pi, state.oa);
+        return ob == null || oa == null ? null : ob - oa - (state.rel ? cityChange : 0);
+    }
+  }
+  function fmt(v) { return isDiff() ? pts(v) : pct(v); }
+  var METRIC_TITLE = {
+    turnout:function () { return "Turnout, " + EL[state.b].label; },
+    change:function () { return "Change in turnout, " + EL[state.a].label + " → " + EL[state.b].label + (state.rel ? ", compared with Dayton overall" : ""); },
+    first:function () { return "First-time voters, " + EL[state.b].label; },
+    newreg:function () { return "New registrations in the year before " + EL[state.b].label; },
+    untapped:function () { return "Registered but not voting (as of " + D.meta.source_mtime + ")"; },
+    official:function () { return state.och ? "Change in " + (state.ow === "turnout" ? "official turnout" : ofWhat()) + ", " + OF[state.oa].label + " → " + OF[state.ob].label + (state.rel ? ", compared with Dayton overall" : "")
+      : ofWhat() + ", " + OF[state.ob].label; }
+  };
+  var METRIC_SUB = {
+    turnout:"Share of people registered at the time who voted",
+    change:"Percentage-point difference in turnout",
+    first:"Share of that election's voters with no earlier vote on record",
+    newreg:"Share of registered voters who registered in the 12 months before",
+    untapped:"Share of registered voters with no vote in the last 4 years, or ever",
+    official:"Certified Board of Elections results"
+  };
+
+  /* ---------- colour scale ---------- */
+  var scale = { breaks:[], colors:SEQ };
+  function niceStep(x) { return Math.round(x * 1000) / 1000; }
+  function computeScale(units) {
+    var vals = units.map(value).filter(function (v) { return v != null; }).sort(function (a, b) { return a - b; });
+    var q = function (p) { return vals.length ? vals[Math.min(vals.length - 1, Math.floor(p * vals.length))] : 0; };
+    if (isDiff()) {
+      var abs = vals.map(Math.abs).sort(function (a, b) { return a - b; });
+      var t = Math.max(0.01, abs.length ? abs[Math.min(abs.length - 1, Math.floor(0.9 * abs.length))] : 0.01);
+      scale = { colors:DIV, breaks:[-0.75, -0.45, -0.15, 0.15, 0.45, 0.75].map(function (k) { return niceStep(k * t); }) };
+    } else {
+      var br = [1/6, 2/6, 3/6, 4/6, 5/6].map(function (p) { return niceStep(q(p)); });
+      for (var i = 1; i < br.length; i++) if (br[i] <= br[i - 1]) br[i] = niceStep(br[i - 1] + 0.001);
+      scale = { colors:SEQ, breaks:br };
+    }
+  }
+  function colorOf(v) {
+    if (v == null) return NODATA;
+    var i = 0; while (i < scale.breaks.length && v >= scale.breaks[i]) i++;
+    return scale.colors[i];
+  }
+
+  /* ---------- map ---------- */
+  var map = L.map("map", { zoomControl:true, preferCanvas:false }).setView([39.768, -84.195], 12);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution:'© <a href="https://openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom:19
+  }).addTo(map);
+  map.createPane("pins"); map.getPane("pins").style.zIndex = 640;
+  var canvas = L.canvas({ padding:0.3 });
+
+  var groups = {};          // level -> L.featureGroup
+  function polyStyle() { return { color:"#ffffff", weight:1, opacity:.9, fillOpacity:.72, fillColor:NODATA }; }
+  function attach(layer, unit, lvl) {
+    unit.layers.push(layer);
+    layer.on("click", function (ev) { L.DomEvent.stopPropagation(ev); if (state.pinMode) return dropPin(ev.latlng); select(unit, lvl); });
+    layer.bindTooltip(function () {
+      return "<b>" + esc(unit.name) + "</b><br>" + fmt(value(unit)) + (value(unit) == null ? " (too few voters to show)" : "");
+    }, { sticky:true, className:"utt" });
+  }
+  function precinctLayers(lvl, key) {
+    var idx = {}; U[lvl].forEach(function (u) { if (u.members) u.members.forEach(function (m) { idx[m.id] = u; }); else idx[u.id] = u; });
+    return L.geoJSON(D.precincts_geo, { style:polyStyle, onEachFeature:function (f, layer) { attach(layer, idx[f.properties.precinct], lvl); } });
+  }
+  function build(lvl) {
+    if (groups[lvl]) return groups[lvl];
+    var g;
+    if (lvl === "precinct" || lvl === "ward" || lvl === "poll") g = precinctLayers(lvl);
+    else if (lvl === "hood") {
+      var idx = {}; U.hood.forEach(function (u) { idx[u.id] = u; });
+      g = L.geoJSON(D.hoods_geo, { style:polyStyle, filter:function (f) { return !!idx[f.properties.name]; },
+        onEachFeature:function (f, layer) { attach(layer, idx[f.properties.name], lvl); } });
+    } else if (lvl === "hex") {
+      g = L.featureGroup();
+      U.hex.forEach(function (u) {
+        var ring = [];
+        for (var k = 0; k < 6; k++) {
+          var a = Math.PI / 180 * (60 * k + 30);
+          ring.push([H.lat0 + (u.c[3] + H.size * Math.sin(a)) / H.ky, H.lon0 + (u.c[2] + H.size * Math.cos(a)) / H.kx]);
+        }
+        var p = L.polygon(ring, L.extend(polyStyle(), { renderer:canvas, weight:.5 }));
+        attach(p, u, lvl); g.addLayer(p);
+      });
+    }
+    return (groups[lvl] = g);
+  }
+
+  /* ---------- doors (only when the door file is present) ---------- */
+  var doorGroup = L.layerGroup(), outline = null;
+  function doorValue(d) {
+    var E = d[5][state.b], V = d[6][state.b];
+    if (state.metric === "change") {
+      var Ea = d[5][state.a], Va = d[6][state.a];
+      if (!E || !Ea) return null;
+      return V / E - Va / Ea;
+    }
+    return E ? V / E : null;
+  }
+  function doorColor(v) {
+    if (v == null) return NODATA;
+    if (state.metric === "change") return v > 0 ? DIV[6] : v < 0 ? DIV[0] : "#9a9d94";
+    return v === 0 ? "#b6d5f8" : v < 1 ? "#519ced" : "#0e3d7e";
+  }
+  function renderDoors() {
+    doorGroup.clearLayers();
+    if (state.level !== "doors" || map.getZoom() < 15) return;
+    var b = map.getBounds().pad(0.1), s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
+    for (var i = 0; i < DOORS.length; i++) {
+      var d = DOORS[i];
+      if (d[0] < s || d[0] > n || d[1] < w || d[1] > e) continue;
+      var v = doorValue(d);
+      L.circleMarker([d[0], d[1]], { renderer:canvas, radius:map.getZoom() >= 17 ? 6 : 4, color:"#fff", weight:1, fillColor:doorColor(v), fillOpacity:.95 })
+        .bindPopup(doorPopup(d)).addTo(doorGroup);
+    }
+  }
+  function doorPopup(d) {
+    var h = "<b>" + esc(d[3]) + "</b><br><span style='color:#7d8077'>Precinct " + d[4] + " · " + d[2] + " registered</span><br>";
+    h += EL[state.b].label + ": " + d[6][state.b] + " of " + d[5][state.b] + " voted";
+    if (state.metric === "change") h += "<br>" + EL[state.a].label + ": " + d[6][state.a] + " of " + d[5][state.a] + " voted";
+    return h;
+  }
+  map.on("moveend", function () { if (state.level === "doors") { syncLevel(); renderDoors(); renderLegend(); renderTitle(); } });
+
+  /* ---------- level switching ---------- */
+  var shown = null;
+  function effectiveLevel() { return state.level === "doors" ? (map.getZoom() >= 15 ? "doors" : "hex") : state.level; }
+  function syncLevel() {
+    var eff = effectiveLevel(), want = eff === "doors" ? null : build(eff);
+    if (shown !== want) { if (shown) map.removeLayer(shown); if (want) want.addTo(map); shown = want; if (want) paint(); }
+    if (eff === "doors") {
+      if (!outline) outline = L.geoJSON(D.precincts_geo, { interactive:false, style:{ color:"#53564f", weight:1, fill:false, dashArray:"4 4" } });
+      outline.addTo(map); doorGroup.addTo(map);
+    } else { if (outline) map.removeLayer(outline); map.removeLayer(doorGroup); }
+    var note = $("mapnote");
+    note.style.display = (state.level === "doors" && eff !== "doors") || state.pinMode ? "block" : "none";
+    note.textContent = state.pinMode ? "Click the map to test a location" : "Zoom in to see individual doors";
+  }
+  function currentUnits() { var eff = effectiveLevel(); return U[eff === "doors" ? "hex" : eff]; }
+
+  function paint() {
+    var units = currentUnits();
+    var ta = turnout(CITY.row, state.g, state.a), tb = turnout(CITY.row, state.g, state.b);
+    if (isOf()) { ta = ofVal(ALLPI, state.oa); tb = ofVal(ALLPI, state.ob); }
+    cityChange = (ta == null || tb == null) ? 0 : tb - ta;
+    computeScale(state.level === "doors" ? U.precinct : units);
+    units.forEach(function (u) {
+      var c = colorOf(value(u)), isSel = state.sel && state.sel.unit === u;
+      u.layers.forEach(function (l) {
+        l.setStyle({ fillColor:c, color:isSel ? "#10120f" : "#ffffff", weight:isSel ? 2.5 : (l.options.renderer ? .5 : 1) });
+        if (isSel && l.bringToFront) l.bringToFront();
+      });
+    });
+  }
+
+  /* ---------- interventions + test pin ---------- */
+  var ITYPES = []; D.interventions.forEach(function (iv) { if (ITYPES.indexOf(iv.type) < 0) ITYPES.push(iv.type); });
+  function typeColor(t) { return TYPE_COLORS[Math.min(ITYPES.indexOf(t), TYPE_COLORS.length - 1)]; }
+  var pinLayer = L.layerGroup().addTo(map), ringLayer = L.layerGroup().addTo(map), testPin = null;
+  function pinIcon(color, letter) {
+    return L.divIcon({ className:"ipin-wrap", html:'<div class="ipin" style="background:' + color + '"><span>' + letter + '</span></div>', iconSize:[24,24], iconAnchor:[4,24] });
+  }
+  D.interventions.forEach(function (iv) {
+    L.marker(iv.ll, { icon:pinIcon(typeColor(iv.type), esc(iv.type.charAt(0))), pane:"pins" })
+      .bindTooltip("<b>" + esc(iv.name) + "</b><br>" + esc(iv.type), { className:"utt", direction:"top", offset:[6,-22] })
+      .on("click", function (ev) { L.DomEvent.stopPropagation(ev); selectAround(iv.ll, iv); })
+      .addTo(pinLayer);
+  });
+  /* polling places: small squares; clicking one selects the precincts that vote there */
+  var pollLayer = L.layerGroup();
+  POLLS.forEach(function (p) {
+    if (!p.ll || !p.unit) return;
+    L.marker(p.ll, { icon:L.divIcon({ className:"ppin-wrap", html:'<div class="ppin"></div>', iconSize:[14,14], iconAnchor:[7,7] }), pane:"pins" })
+      .bindTooltip("<b>" + esc(p.name) + "</b><br>Polling place · " + p.precincts.length + " precinct" + (p.precincts.length > 1 ? "s" : ""), { className:"utt", direction:"top", offset:[0,-8] })
+      .on("click", function (ev) {
+        L.DomEvent.stopPropagation(ev);
+        if (state.level !== "poll") { state.level = "poll"; state.sel = null; refresh(); }
+        if (!state.sel || state.sel.unit !== p.unit) select(p.unit, "poll");
+      })
+      .addTo(pollLayer);
+  });
+  function syncPolls() { var on = $("showP").checked; if (on) pollLayer.addTo(map); else map.removeLayer(pollLayer); }
+  function around(ll, radius) {
+    var x0 = (ll[1] - H.lon0) * H.kx, y0 = (ll[0] - H.lat0) * H.ky, r2 = radius * radius;
+    return sumUnits(U.hex.filter(function (u) { var dx = u.c[2] - x0, dy = u.c[3] - y0; return dx * dx + dy * dy <= r2; }));
+  }
+  function radiusLabel() { return { 402:"¼ mile", 805:"½ mile", 1609:"1 mile" }[state.radius]; }
+  function selectAround(ll, iv) {
+    var t = around(ll, state.radius);
+    var unit = { name:iv ? iv.name : "Test location", row:t.row, s:t.s, layers:[] };
+    state.sel = { unit:unit, kind:"around", ll:ll, iv:iv || null };
+    ringLayer.clearLayers();
+    L.circle(ll, { radius:state.radius, color:"#10120f", weight:2, dashArray:"5 5", fill:false, interactive:false }).addTo(ringLayer);
+    paint(); renderSel(); renderTrend();
+  }
+  function dropPin(latlng) {
+    if (testPin) map.removeLayer(testPin);
+    var ll = [latlng.lat, latlng.lng];
+    testPin = L.marker(ll, { icon:pinIcon("#10120f", "?"), pane:"pins" }).addTo(map)
+      .on("click", function (ev) { L.DomEvent.stopPropagation(ev); selectAround(ll, null); });
+    setPinMode(false); selectAround(ll, null);
+  }
+  function setPinMode(on) { state.pinMode = on; $("pinBtn").setAttribute("aria-pressed", on); $("map").style.cursor = on ? "crosshair" : ""; syncLevel(); }
+  map.on("click", function (ev) { if (state.pinMode) dropPin(ev.latlng); });
+
+  function select(unit, lvl) {
+    ringLayer.clearLayers();
+    state.sel = (state.sel && state.sel.unit === unit) ? null : { unit:unit, kind:lvl };
+    paint(); renderSel(); renderTrend();
+  }
+
+  /* ---------- selection card ---------- */
+  function kv(l, v, cls) { return '<div class="kv' + (cls ? " " + cls : "") + '"><span>' + l + "</span><b>" + v + "</b></div>"; }
+  function renderSel() {
+    var el = $("selCard"), s = state.sel;
+    el.style.display = s ? "block" : "none";
+    if (!s) { el.innerHTML = ""; return; }
+    var u = s.unit, g = state.g, a = state.a, b = state.b;
+    if (isOf()) return renderSelOf(el, s);
+    var rest = { row:CITY.row.map(function (v, i) { return v - u.row[i]; }) };
+    var tb = turnout(u.row, g, b), ta = turnout(u.row, g, a), rb = turnout(rest.row, g, b), ra = turnout(rest.row, g, a);
+    var h = '<div class="card"><h3>' + esc(u.name) + (s.iv && s.iv.example ? '<span class="tag">placeholder</span>' : "") + "</h3>";
+    var sub = [];
+    if (s.kind === "around") {
+      if (s.iv) sub.push(esc(s.iv.type) + (s.iv.partner ? " · " + esc(s.iv.partner) : ""));
+      sub.push("Voters living within " + radiusLabel() + (s.iv && s.iv.address ? " of " + esc(s.iv.address) : " of the pin"));
+    } else if (s.kind === "precinct") sub.push("Ward " + u.ward + (POLLS.length ? " · votes at " + esc(u.poll) : ""));
+    else if (s.kind === "poll" && u.place) { sub.push(esc(u.place.address)); sub.push("Election-day polling place for precinct" + (u.members.length > 1 ? "s " : " ") + u.members.map(function (m) { return m.id; }).join(", ")); }
+    else if (s.kind === "hex") sub.push("About " + Math.round(H.size * 1.73) + " m across");
+    if (state.g) sub.push(D.groups[state.g].label + " only");
+    h += '<div class="sub">' + sub.join("<br>") + "</div>";
+    if (s.iv && s.iv.notes) h += '<div class="sub" style="color:var(--ink-2)">' + esc(s.iv.notes) + "</div>";
+    if (!state.g) h += kv("Registered now", num(u.s[0])) + kv("Never voted", num(u.s[1]) + " (" + pct(u.s[0] ? u.s[1] / u.s[0] : null, 0) + ")") +
+      kv("No vote in 4+ years", num(u.s[2]) + " (" + pct(u.s[0] ? u.s[2] / u.s[0] : null, 0) + ")");
+    h += kv(EL[b].label, pct(tb) + ' <span style="font-weight:400;color:var(--muted)">' + num(at(u.row, g, b, 1)) + " of " + num(at(u.row, g, b, 0)) + "</span>");
+    if (a !== b) h += kv(EL[a].label, pct(ta) + ' <span style="font-weight:400;color:var(--muted)">' + num(at(u.row, g, a, 1)) + " of " + num(at(u.row, g, a, 0)) + "</span>");
+    h += kv("First-time voters, " + EL[b].label, num(at(u.row, g, b, 2))) + kv("New registrations in the year before", num(at(u.row, g, b, 3)));
+    if (a !== b && tb != null && ta != null && rb != null && ra != null) {
+      var ch = tb - ta, rch = rb - ra;
+      h += kv("Change here", pts(ch), "big") + kv("Change in the rest of Dayton", pts(rch)) + kv("Difference", pts(ch - rch), "big");
+      h += '<p class="hint">A positive difference means turnout here moved up more (or down less) than everywhere else in Dayton. It is a starting point for a conversation, not proof that any one activity caused it.</p>';
+    }
+    var om = OF.filter(function (o) { return o.id === EL[b].id; })[0];
+    if (om && u.pi && ofVal(u.pi, OF.indexOf(om), "turnout") != null) h += kv("Official turnout, " + om.label, pct(ofVal(u.pi, OF.indexOf(om), "turnout")) + ' <span style="font-weight:400;color:var(--muted)">' + num(ofSum(om.bal, u.pi)) + " of " + num(ofSum(om.reg, u.pi)) + "</span>");
+    h += '<button class="linkbtn" id="clearSel">Close</button></div>';
+    el.innerHTML = h;
+    $("clearSel").onclick = function () { state.sel = null; ringLayer.clearLayers(); paint(); renderSel(); renderTrend(); };
+  }
+
+  function renderSelOf(el, s) {
+    var u = s.unit, b = state.ob, a = state.oa, o = OF[b], grey = function (t) { return ' <span style="font-weight:400;color:var(--muted)">' + t + "</span>"; };
+    var h = '<div class="card"><h3>' + esc(u.name) + "</h3>";
+    if (!u.pi) h += '<p class="hint">Official results are counted by precinct, so they cannot be shown for a circle around a pin. Click a precinct, polling place or ward instead.</p>';
+    else {
+      var sub = [];
+      if (s.kind === "precinct") sub.push("Ward " + u.ward + (POLLS.length ? " · votes at " + esc(u.poll) : ""));
+      else if (s.kind === "poll" && u.place) sub.push(esc(u.place.address));
+      if (u.members) sub.push("Precinct" + (u.members.length > 1 ? "s " : " ") + u.members.map(function (m) { return m.id; }).join(", "));
+      h += '<div class="sub">' + sub.join("<br>") + "</div>";
+      var line = function (e) { return kv("Turnout, " + OF[e].label, pct(ofVal(u.pi, e, "turnout")) + grey(num(ofSum(OF[e].bal, u.pi)) + " of " + num(ofSum(OF[e].reg, u.pi)))); };
+      h += line(b); if (state.och && a !== b) h += line(a);
+      var c = ofContest(b);
+      if (c) {
+        h += '<div class="sub" style="margin-top:8px">' + esc(c.name) + ", " + o.label + "</div>";
+        var t = ofSum(c.tot, u.pi);
+        c.parties.forEach(function (k) { h += kv(PARTY[k], pct(t ? ofSum(c.v[k], u.pi) / t : null) + grey(num(ofSum(c.v[k], u.pi)) + (c.key === "ballot" ? " ballots" : " votes"))); });
+      }
+      if (state.och && a !== b) {
+        var vb = ofVal(u.pi, b), va = ofVal(u.pi, a), rest = ALLPI.filter(function (i) { return u.pi.indexOf(i) < 0; });
+        if (u.pi.wi) rest.wi = ALLPI.wi.filter(function (i) { return u.pi.wi.indexOf(i) < 0; });
+        var rb = ofVal(rest, b), ra = ofVal(rest, a);
+        if (vb != null && va != null && rb != null && ra != null) {
+          h += '<div class="sub" style="margin-top:8px">' + esc(ofWhat()) + "</div>" + kv("Change here", pts(vb - va), "big") + kv("Change in the rest of Dayton", pts(rb - ra)) + kv("Difference", pts(vb - va - (rb - ra)), "big");
+          h += '<p class="hint">A positive difference means this moved up more (or down less) here than everywhere else in Dayton. It is a starting point for a conversation, not proof that any one activity caused it.</p>';
+        } else h += '<p class="hint">No comparison: ' + (state.ow !== "turnout" && !(ofContest(a) && ofContest(a).v[state.ow]) ? (ofContest(b) && ofContest(b).key === "ballot" ? "there is no " + PARTY[state.ow] + " primary ballot count for " : "there was no " + PARTY[state.ow] + " candidate for this office in ") + OF[a].label + "." : "too few voters.") + "</p>";
+      }
+    }
+    h += '<button class="linkbtn" id="clearSel">Close</button></div>';
+    el.innerHTML = h;
+    $("clearSel").onclick = function () { state.sel = null; ringLayer.clearLayers(); paint(); renderSel(); renderTrend(); };
+  }
+
+  /* ---------- trend chart ---------- */
+  var tip = $("tip");
+  function showTip(ev, html) { tip.innerHTML = html; tip.style.display = "block"; tip.style.left = Math.min(window.innerWidth - 250, ev.clientX + 12) + "px"; tip.style.top = (ev.clientY + 14) + "px"; }
+  function hideTip() { tip.style.display = "none"; }
+  function renderTrendOf() {
+    var svg = $("trend"), Wd = 332, Ht = 132, L0 = 26, top = 8, base = 100, n = OF.length, bw = Math.min(46, (Wd - L0 - 4) / n);
+    var sel = state.sel && state.sel.unit.pi ? state.sel.unit : null;
+    var ts = OF.map(function (o, i) { return ofVal(ALLPI, i); }), us = sel ? OF.map(function (o, i) { return ofVal(sel.pi, i); }) : [];
+    var max = Math.max.apply(null, ts.concat(us).map(function (v) { return v || 0; }));
+    max = max > 0.1 ? Math.ceil(max * 10) / 10 : Math.max(0.01, Math.ceil(max * 100) / 100);
+    var y = function (v) { return base - (base - top) * v / max; }, h = "";
+    [0, max / 2, max].forEach(function (v) {
+      h += '<line x1="' + L0 + '" x2="' + Wd + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="#e3e5dd" stroke-width="1"/>' +
+           '<text x="' + (L0 - 4) + '" y="' + (y(v) + 3) + '" text-anchor="end">' + (max > 0.1 ? Math.round(v * 100) : (v * 100).toFixed(1)) + "%</text>";
+    });
+    OF.forEach(function (o, i) {
+      var x = L0 + i * bw + 3, w = bw - 6, v = ts[i], on = i === state.ob, cmp = state.och && i === state.oa;
+      if (v == null) h += '<text x="' + (x + w / 2) + '" y="' + (base - 4) + '" text-anchor="middle">–</text>';
+      else h += '<rect x="' + x + '" y="' + y(v) + '" width="' + w + '" height="' + Math.max(1, base - y(v)) + '" rx="3" fill="' + (on ? "#1b64be" : "#9dc8f7") + '"' + (cmp ? ' stroke="#10120f" stroke-width="1.5"' : "") + "/>";
+      if (sel && us[i] != null) h += '<circle cx="' + (x + w / 2) + '" cy="' + y(us[i]) + '" r="4" fill="#f47230" stroke="#fff" stroke-width="2" pointer-events="none"/>';
+      var st = on ? ' style="fill:#10120f;font-weight:700"' : "";
+      h += '<text x="' + (x + w / 2) + '" y="' + (base + 11) + '" text-anchor="middle"' + st + ">" + o.label.slice(0, 3) + "</text>" + '<text x="' + (x + w / 2) + '" y="' + (base + 21) + '" text-anchor="middle"' + st + ">" + (n > 8 ? "’" + o.id.slice(2, 4) : o.id.slice(0, 4)) + "</text>";
+      h += '<rect class="bar" data-i="' + i + '" x="' + (L0 + i * bw) + '" y="' + top + '" width="' + bw + '" height="' + (Ht - top) + '" fill="transparent"/>';
+    });
+    svg.innerHTML = h;
+    $("tlegend").innerHTML = '<span><i style="background:#9dc8f7"></i>Dayton, ' + (state.ow === "turnout" ? "official turnout" : PARTY[state.ow] + " share") + "</span>" +
+      (sel ? '<span><i class="dot" style="background:#f47230"></i>' + esc(sel.name.length > 26 ? sel.name.slice(0, 25) + "…" : sel.name) + "</span>" : "");
+  }
+  function renderTrend() {
+    if (isOf()) return renderTrendOf();
+    var svg = $("trend"), Wd = 332, Ht = 132, L0 = 26, top = 8, base = 100, bw = (Wd - L0 - 4) / NE, g = state.g;
+    var sel = state.sel ? state.sel.unit : null;
+    var ts = EL.map(function (e, i) { return e.pending ? null : turnout(CITY.row, g, i); });
+    var us = sel ? EL.map(function (e, i) { return e.pending ? null : turnout(sel.row, g, i); }) : [];
+    var max = Math.max.apply(null, ts.concat(us).map(function (v) { return v || 0; })); max = Math.max(0.1, Math.ceil(max * 10) / 10);
+    var y = function (v) { return base - (base - top) * v / max; };
+    var h = "";
+    [0, max / 2, max].forEach(function (v) {
+      h += '<line x1="' + L0 + '" x2="' + Wd + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="#e3e5dd" stroke-width="1"/>' +
+           '<text x="' + (L0 - 4) + '" y="' + (y(v) + 3) + '" text-anchor="end">' + Math.round(v * 100) + "%</text>";
+    });
+    EL.forEach(function (e, i) {
+      var x = L0 + i * bw + 2, w = bw - 4, v = ts[i], on = i === state.b, cmp = state.metric === "change" && i === state.a;
+      if (e.pending) h += '<rect class="bar" data-i="' + i + '" x="' + x + '" y="' + y(max * .55) + '" width="' + w + '" height="' + (base - y(max * .55)) + '" rx="3" fill="none" stroke="#b9bcb2" stroke-dasharray="3 3"/><text x="' + (x + w / 2) + '" y="' + (y(max * .55) + 14) + '" text-anchor="middle">?</text>';
+      else h += '<rect class="bar" data-i="' + i + '" x="' + x + '" y="' + y(v || 0) + '" width="' + w + '" height="' + Math.max(1, base - y(v || 0)) + '" rx="3" fill="' + (on ? "#1b64be" : "#9dc8f7") + '"' + (cmp ? ' stroke="#10120f" stroke-width="1.5"' : "") + "/>";
+      if (sel && us[i] != null) h += '<circle cx="' + (x + w / 2) + '" cy="' + y(us[i]) + '" r="4" fill="#f47230" stroke="#fff" stroke-width="2" pointer-events="none"/>';
+      var mo = e.label.charAt(0), yr = e.id.slice(2, 4);
+      h += '<text x="' + (x + w / 2) + '" y="' + (base + 11) + '" text-anchor="middle"' + (on ? ' style="fill:#10120f;font-weight:700"' : "") + ">" + mo + "</text>" +
+           '<text x="' + (x + w / 2) + '" y="' + (base + 21) + '" text-anchor="middle"' + (on ? ' style="fill:#10120f;font-weight:700"' : "") + ">" + yr + "</text>";
+      h += '<rect class="bar" data-i="' + i + '" x="' + (L0 + i * bw) + '" y="' + top + '" width="' + bw + '" height="' + (Ht - top) + '" fill="transparent"/>';
+    });
+    svg.innerHTML = h;
+    $("tlegend").innerHTML = '<span><i style="background:#9dc8f7"></i>Dayton turnout' + (g ? ", " + D.groups[g].label.toLowerCase() : "") + "</span>" +
+      (sel ? '<span><i class="dot" style="background:#f47230"></i>' + esc(sel.name.length > 26 ? sel.name.slice(0, 25) + "…" : sel.name) + "</span>" : "");
+  }
+  $("trend").addEventListener("mousemove", function (ev) {
+    var t = ev.target.closest(".bar"); if (!t) return hideTip();
+    var i = +t.dataset.i, e = EL[i], g = state.g;
+    if (isOf()) {
+      var o = OF[i], c = ofContest(i), oh = "<b>" + o.label + "</b><br>Dayton: " + pct(ofVal(ALLPI, i)) + (state.ow === "turnout" ? " · " + num(ofSum(o.bal, ALLPI)) + " of " + num(ofSum(o.reg, ALLPI)) : c ? " · " + esc(c.name) : "");
+      if (ofVal(ALLPI, i) == null) oh = "<b>" + o.label + "</b><br>" + (c ? ofNone(c) : state.ow === "turnout" ? "No count" : "Not on the ballot in this election");
+      if (state.sel && state.sel.unit.pi) oh += "<br>" + esc(state.sel.unit.name) + ": " + pct(ofVal(state.sel.unit.pi, i));
+      return showTip(ev, oh);
+    }
+    if (e.pending) return showTip(ev, "<b>" + e.label + "</b><br>Not in the state file yet");
+    var h = "<b>" + e.label + "</b> (" + e.flavor + ")<br>Dayton: " + pct(turnout(CITY.row, g, i)) + " · " + num(at(CITY.row, g, i, 1)) + " of " + num(at(CITY.row, g, i, 0));
+    if (state.sel) h += "<br>" + esc(state.sel.unit.name) + ": " + pct(turnout(state.sel.unit.row, g, i));
+    showTip(ev, h);
+  });
+  $("trend").addEventListener("mouseleave", hideTip);
+  $("trend").addEventListener("click", function (ev) {
+    var t = ev.target.closest(".bar"); if (!t) return;
+    if (isOf()) { state.ob = +t.dataset.i; state.oa = ofLike(state.ob); state.oc = 0; return refresh(); }
+    if (EL[+t.dataset.i].pending) return;
+    setB(+t.dataset.i);
+  });
+
+  /* ---------- legend, titles, table ---------- */
+  function renderLegend() {
+    var h = "", b = scale.breaks, c = scale.colors, f = isDiff() ? pts : function (v) { return pct(v); };
+    if (effectiveLevel() === "doors") {
+      if (state.metric === "change") h = lg(DIV[6], "More of the household voted", 1) + lg("#9a9d94", "Same", 1) + lg(DIV[0], "Fewer voted", 1);
+      else h = lg("#0e3d7e", "Everyone registered here voted", 1) + lg("#519ced", "Some voted", 1) + lg("#b6d5f8", "No one voted", 1);
+      h += lg(NODATA, "No one registered here at the time", 1);
+    } else {
+      for (var i = c.length - 1; i >= 0; i--) {
+        var label = i === 0 ? "below " + f(b[0]) : i === c.length - 1 ? f(b[i - 1]) + " or more" : f(b[i - 1]) + " to " + f(b[i]);
+        h += lg(c[i], label);
+      }
+      h += lg(NODATA, "Fewer than " + MIN_N + " voters (not shown)");
+    }
+    $("legend").innerHTML = h;
+  }
+  function lg(c, l, dot) { return '<div class="row"><span class="sw' + (dot ? " dot" : "") + '" style="background:' + c + '"></span>' + l + "</div>"; }
+  var LEVEL_NAME = { precinct:"precinct", poll:"polling place", ward:"ward", hood:"neighborhood", hex:"block area", doors:"door" };
+  var LEVEL_HINT = {
+    precinct:"92 voting precincts. Every voter is counted, including the few whose address could not be mapped.",
+    poll:"Precincts that share a polling place are shaded together — useful when activity happened at the polls. " + (POLLS.length ? "Squares mark the polling places; this counts everyone assigned there, however they voted (early, by mail or on the day)." : "(Polling place names still need to be added.)"),
+    ward:"Dayton's 23 wards.", hood:"65 city neighborhoods (2016 boundaries), by where voters live.",
+    hex:"A grid of equal-size areas about two blocks across. Areas with fewer than 10 voters are greyed out.",
+    doors:"One dot per address. Zoom in to street level. Internal use only — do not share this view publicly."
+  };
+  function renderTitle() {
+    $("maptitle").innerHTML = "<b>" + METRIC_TITLE[state.metric]() + "</b><span>" + METRIC_SUB[state.metric] +
+      (state.g && state.metric !== "untapped" && !isOf() ? " · " + D.groups[state.g].label + " only" : "") + " · by " + LEVEL_NAME[effectiveLevel()] + "</span>";
+    $("levelHint").textContent = LEVEL_HINT[state.level];
+  }
+  function tableRows() {
+    var g = state.g, a = state.a, b = state.b;
+    return currentUnits().map(function (u) {
+      var tb = turnout(u.row, g, b), ta = turnout(u.row, g, a);
+      return { u:u, c:[u.name + (u.id && u.c ? " " + u.id.join(",") : ""), u.s[0], at(u.row, g, b, 0), at(u.row, g, b, 1), tb, ta, tb != null && ta != null ? tb - ta : null,
+        at(u.row, g, b, 2), at(u.row, g, b, 3), u.s[1], u.s[2]] };
+    });
+  }
+  var TCOLS, sortCol = 0, sortDir = 1;
+  function renderTableOf() {
+    var b = state.ob, a = state.oa, c = ofContest(b), ps = c ? c.parties : [];
+    TCOLS = ["Area", "Registered " + OF[b].label, "Ballots cast", "Turnout " + OF[b].label, "Turnout " + OF[a].label, "Change (pts)"]
+      .concat(ps.map(function (k) { return PARTY[k] + " share, " + c.name; }));
+    var rows = currentUnits().map(function (u) {
+      var tb = ofVal(u.pi, b, "turnout"), ta = ofVal(u.pi, a, "turnout");
+      return { u:u, c:[u.name, ofSum(OF[b].reg, u.pi), ofSum(OF[b].bal, u.pi), tb, ta, tb != null && ta != null ? tb - ta : null].concat(ps.map(function (k) { return ofVal(u.pi, b, k); })) };
+    });
+    rows.sort(function (x, y) { var p = x.c[sortCol], q = y.c[sortCol]; if (p == null) return 1; if (q == null) return -1;
+      return (typeof p === "string" ? p.localeCompare(q, undefined, { numeric:true }) : p - q) * sortDir; });
+    $("tpTitle").textContent = "Official results by " + LEVEL_NAME[state.level] + " · " + OF[b].label;
+    $("thead").innerHTML = "<tr>" + TCOLS.map(function (t, i) { return '<th data-i="' + i + '">' + t + (i === sortCol ? (sortDir > 0 ? " ▲" : " ▼") : "") + "</th>"; }).join("") + "</tr>";
+    $("tbody").innerHTML = rows.map(function (r, n) {
+      return '<tr data-n="' + n + '">' + r.c.map(function (v, i) { return "<td>" + (i === 0 ? esc(v) : i < 3 ? num(v) : i === 5 ? pts(v).replace(" pts", "") : pct(v)) + "</td>"; }).join("") + "</tr>";
+    }).join("");
+    renderTable.rows = rows;
+  }
+  function renderTable() {
+    if (isOf()) { if (sortCol >= 6 + (ofContest(state.ob) ? ofContest(state.ob).parties.length : 0)) sortCol = 0; return renderTableOf(); }
+    TCOLS = ["Area", "Registered now", "Registered then", "Voted", "Turnout " + EL[state.b].label, "Turnout " + EL[state.a].label, "Change (pts)", "First-time voters", "New registrations", "Never voted", "No vote in 4+ yrs"];
+    var rows = tableRows();
+    rows.sort(function (x, y) { var p = x.c[sortCol], q = y.c[sortCol]; if (p == null) return 1; if (q == null) return -1;
+      return (typeof p === "string" ? p.localeCompare(q, undefined, { numeric:true }) : p - q) * sortDir; });
+    $("tpTitle").textContent = "By " + LEVEL_NAME[effectiveLevel() === "doors" ? "hex" : effectiveLevel()] + " · " + EL[state.b].label + (state.g ? " · " + D.groups[state.g].label : "");
+    $("thead").innerHTML = "<tr>" + TCOLS.map(function (c, i) { return '<th data-i="' + i + '">' + c + (i === sortCol ? (sortDir > 0 ? " ▲" : " ▼") : "") + "</th>"; }).join("") + "</tr>";
+    $("tbody").innerHTML = rows.map(function (r, n) {
+      var c = r.c; return '<tr data-n="' + n + '"><td>' + esc(c[0]) + "</td><td>" + num(c[1]) + "</td><td>" + num(c[2]) + "</td><td>" + num(c[3]) + "</td><td>" + pct(c[4]) + "</td><td>" + pct(c[5]) + "</td><td>" + pts(c[6]).replace(" pts", "") + "</td><td>" + num(c[7]) + "</td><td>" + num(c[8]) + "</td><td>" + num(c[9]) + "</td><td>" + num(c[10]) + "</td></tr>";
+    }).join("");
+    renderTable.rows = rows;
+  }
+  $("thead").addEventListener("click", function (ev) { var th = ev.target.closest("th"); if (!th) return; var i = +th.dataset.i; if (i === sortCol) sortDir = -sortDir; else { sortCol = i; sortDir = i ? -1 : 1; } renderTable(); });
+  $("tbody").addEventListener("click", function (ev) {
+    var tr = ev.target.closest("tr"); if (!tr) return; var u = renderTable.rows[+tr.dataset.n].u;
+    $("tablepanel").classList.remove("on"); map.invalidateSize();
+    state.sel = null; select(u, effectiveLevel() === "doors" ? "hex" : effectiveLevel());
+    if (u.layers.length) map.fitBounds(L.featureGroup(u.layers).getBounds().pad(0.4));
+  });
+  $("tableBtn").onclick = function () { renderTable(); $("tablepanel").classList.add("on"); };
+  $("tpClose").onclick = function () { $("tablepanel").classList.remove("on"); };
+  $("csvBtn").onclick = function () {
+    var q = function (v) { return v == null ? "" : typeof v === "string" ? '"' + v.replace(/"/g, '""') + '"' : (Math.abs(v) < 1 && v % 1 ? (v * 100).toFixed(2) : v); };
+    var csv = [TCOLS.map(q).join(",")].concat(renderTable.rows.map(function (r) { return r.c.map(q).join(","); })).join("\n");
+    var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type:"text/csv" }));
+    a.download = "dayton_" + state.level + "_" + (isOf() ? "official_" + OF[state.ob].id : EL[state.b].id) + ".csv"; a.click();
+  };
+
+  /* ---------- controls ---------- */
+  function pressed(container, v) { [].forEach.call($(container).querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", b.dataset.v === String(v)); }); }
+  function chips(container, key, after) {
+    $(container).addEventListener("click", function (ev) { var b = ev.target.closest("button"); if (!b) return;
+      state[key] = isNaN(+b.dataset.v) ? b.dataset.v : +b.dataset.v; pressed(container, b.dataset.v); after(); });
+  }
+  function opt(i) { return '<option value="' + i + '"' + (EL[i].pending ? " disabled" : "") + ">" + EL[i].label + (EL[i].pending ? " — not posted yet" : "") + "</option>"; }
+  var selMode = null;
+  function fillSelects() {
+    var m = isOf() ? "of" : "vf"; if (m === selMode) return; selMode = m;
+    $("selB").innerHTML = m === "of" ? OF.map(function (o, i) { return '<option value="' + i + '">' + o.label + "</option>"; }).reverse().join("")
+      : EL.map(function (e, i) { return opt(i); }).reverse().join("");
+    $("selA").innerHTML = $("selB").innerHTML;
+  }
+  fillSelects();
+  $("group").innerHTML = D.groups.map(function (g, i) { return '<button data-v="' + i + '">' + g.label + "</button>"; }).join("");
+  function setB(i) { state.b = i; state.a = likeFor(i); refresh(); }
+  $("selB").onchange = function () { if (isOf()) { state.ob = +this.value; state.oa = ofLike(state.ob); state.oc = 0; refresh(); } else setB(+this.value); };
+  $("selA").onchange = function () { if (isOf()) state.oa = +this.value; else state.a = +this.value; refresh(); };
+  $("selC").onchange = function () { state.oc = +this.value; refresh(); };
+  $("och").onchange = function () { state.och = this.checked; refresh(); };
+  chips("ow", "ow", refresh);
+  if (OF.length) $("officialBtn").style.display = "";
+  $("rel").onchange = function () { state.rel = this.checked; refresh(); };
+  chips("metric", "metric", refresh); chips("group", "g", refresh);
+  chips("level", "level", function () { if (state.level === "poll" && POLLS.length) { $("showP").checked = true; syncPolls(); } state.sel = state.sel && state.sel.kind === "around" ? state.sel : null; if (!state.sel) ringLayer.clearLayers(); refresh(); });
+  chips("radius", "radius", function () { var s = state.sel; if (s && s.kind === "around") selectAround(s.ll, s.iv); });
+  $("pinBtn").onclick = function () { setPinMode(!state.pinMode); };
+  $("showI").onchange = function () { if (this.checked) pinLayer.addTo(map); else map.removeLayer(pinLayer); };
+  $("showP").onchange = syncPolls;
+  if (!POLLS.length) $("showPwrap").style.display = "none";
+
+  function refresh() {
+    pressed("metric", state.metric); pressed("group", state.g); pressed("level", state.level); pressed("radius", state.radius);
+    var m = state.metric, of = isOf();
+    if (of && ofWardOnly() && state.level !== "ward") { state.lvlBack = state.level; state.level = "ward"; if (state.sel && state.sel.kind !== "around") state.sel = null; pressed("level", state.level); }
+    else if (state.lvlBack && !(of && ofWardOnly())) {   // back on current precinct lines: return to the level they had chosen
+      if (of && state.level === "ward") { state.level = state.lvlBack; if (state.sel && state.sel.kind !== "around") state.sel = null; pressed("level", state.level); }
+      state.lvlBack = null;
+    }
+    if (of && ["precinct", "poll", "ward"].indexOf(state.level) < 0) { state.level = "precinct"; if (state.sel && state.sel.kind !== "around") state.sel = null; pressed("level", state.level); }
+    if (of) {
+      var cs = OF[state.ob].contests; if (state.oc >= cs.length) state.oc = 0;
+      if (state.ow !== "turnout" && !cs.length) state.ow = "turnout";
+      pressed("ow", state.ow);
+      [].forEach.call($("ow").querySelectorAll("button"), function (b) { b.disabled = b.dataset.v !== "turnout" && !cs.some(function (c) { return c.v[b.dataset.v]; }); });
+      $("selC").innerHTML = cs.map(function (c, i) { return '<option value="' + i + '">' + esc(c.name) + (state.ow !== "turnout" && !c.v[state.ow] ? " — no " + PARTY[state.ow] + (c.key === "ballot" ? " ballot" : " candidate") : "") + "</option>"; }).join("");
+      $("selC").value = state.oc; $("rowC").style.display = state.ow === "turnout" ? "none" : "";
+      $("och").checked = state.och;
+    }
+    fillSelects();
+    $("selB").value = of ? state.ob : state.b; $("selA").value = of ? state.oa : state.a;
+    $("ofRows").style.display = of ? "" : "none";
+    $("groupSection").style.display = of ? "none" : "";
+    ["hood", "hex", "doors"].forEach(function (v) { $("level").querySelector('[data-v="' + v + '"]').disabled = of; });
+    ["precinct", "poll"].forEach(function (v) { $("level").querySelector('[data-v="' + v + '"]').disabled = of && ofWardOnly(); });
+    $("ofWardNote").style.display = of && ofWardOnly() ? "" : "none";
+    $("rowA").style.display = $("rowRel").style.display = isDiff() ? "" : "none";
+    $("lblB").textContent = m === "change" ? "Election" : "Election";
+    $("selB").parentNode.classList.toggle("dim", m === "untapped");
+    $("groupSection").classList.toggle("dim", m === "untapped");
+    syncLevel(); paint(); renderDoors(); renderLegend(); renderTitle(); renderTrend(); renderSel();
+    if ($("tablepanel").classList.contains("on")) renderTable();
+  }
+
+  /* ---------- static text ---------- */
+  var M = D.meta, pend = EL.filter(function (e) { return e.pending; });
+  $("headline").textContent = num(M.voters) + " registered Dayton voters and " + (NE - pend.length) + " elections since " + EL[0].label.replace(/ (General|Primary|Special)/, "") +
+    ", from the Ohio Secretary of State voter file dated " + M.source_mtime + ".";
+  if (pend.length) { $("banner").style.display = ""; $("banner").innerHTML = "<b>" + pend.map(function (e) { return e.label; }).join(", ") + " is not in the state file yet.</b> The newest election here is " + EL[latest].label + ". When the state posts the new history, the map picks it up on the next data refresh." +
+    (OF.some(function (o) { return pend.some(function (e) { return e.id === o.id; }); }) ? " <b>The certified Board of Elections results for it are loaded:</b> choose “Official results” below." : ""); }
+  $("ilegend").innerHTML = ITYPES.map(function (t) { return '<div class="row"><span class="ipin" style="background:' + typeColor(t) + ';width:16px;height:16px;flex:none;box-shadow:none"><span style="font-size:9px">' + esc(t.charAt(0)) + "</span></span>" + esc(t) + "</div>"; }).join("");
+  $("ihint").textContent = D.interventions.length
+    ? (D.interventions.every(function (i) { return i.example; }) ? "These pins are placeholders so we can see how partner activity could look. Real locations and dates will replace them. " : "") + "Click a pin — or use “Test a location” and click anywhere — to compare voters living nearby with the rest of Dayton."
+    : "No partner locations loaded yet. Use “Test a location” and click anywhere to compare voters living nearby with the rest of Dayton.";
+  $("aboutList").innerHTML = [
+    "<b>Who is counted.</b> People registered to vote in the City of Dayton on " + M.source_mtime + ", at the address they are registered at today. Someone who moved here last year brings their earlier voting history with them.",
+    "<b>Turnout.</b> Of the people on today's list who were already registered at the time of an election, the share who voted in it.",
+    "<b>Older elections look better than they were.</b> People who stopped voting, moved away or were removed from the rolls are missing from today's list, so the further back you go, the more the list is made up of steady voters. Turnout here for 2020–2022 is higher than the official results. This is why “Change” is measured against Dayton as a whole by default: every area shares that same tilt.",
+    "<b>First-time voters.</b> Voters in an election who have no earlier vote anywhere in their Ohio record.",
+    "<b>Not yet voting.</b> Registered voters with no vote on record at all, or none since " + M.lapsed_cutoff.slice(0, 4) + ".",
+    "<b>What is not here.</b> The voter file says who voted, never how. Vote totals by party come from the Board of Elections precinct results" + (OF.length ? ", loaded for " + OF.length + " elections from " + OF[0].label.slice(0, 8) + " to " + OF[OF.length - 1].label.slice(0, 8) + " (primaries, specials and generals; 2020 and 2021 by ward only)." : ", which are not loaded yet.") + "",
+    "<b>Official results.</b> Certified counts from the Montgomery County Board of Elections: ballots cast divided by everyone registered in the precinct at that election. These do not have the “older elections look better” problem, but they exist only by precinct, so they cannot be shown for blocks, neighborhoods, age groups or a circle around a pin. Party share is that party's votes divided by all votes cast for the office.",
+    "<b>Small numbers.</b> Any area with fewer than " + MIN_N + " voters is greyed out. " + num(M.voters - M.geocoded_voters) + " voters (" + pct((M.voters - M.geocoded_voters) / M.voters) + ") could not be placed on the map; they count in precinct, ward and polling place totals but not in neighborhoods or blocks."
+  ].map(function (t) { return "<li>" + t + "</li>"; }).join("");
+  $("foot").innerHTML = "Draft built " + M.built + " by Code for Dayton from the Ohio Secretary of State voter file (" + esc(M.source_file) + "). Precinct boundaries: Montgomery County GIS. Base map © OpenStreetMap contributors." +
+    (DOORS ? "<br><b>This copy includes address-level data. Internal use only.</b>" : "") +
+    '<div style="margin-top:8px"><a href="./">Greenwich Village door map</a> · <a href="westside.html">West Side door map</a></div>';
+  if (DOORS) $("doorsChip").style.display = "";
+
+  refresh();
+})();
+</script>
+</body>
+</html>
